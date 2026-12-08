@@ -13,10 +13,11 @@ Work for a ticket happens on a branch named `acsrch-NNNNN-<short-description>`,
 whose commits start with the ticket ID. Opening and closing tickets are `[Chore]`
 commits on main.
 
-- [ ] ACSRCH-00001
+- [x] ACSRCH-00001
 	- Type: Task
-	- Status: In Progress
+	- Status: Done
 	- StartDate: 2026-12-08
+	- EndDate: 2026-12-08
 	- UserStory: As the researcher, I would like the CLI to read `.env`, connect to the SurrealDB server and set up a collection's schema, so later commands have a working database and a clear error when the server is down.
 	- Notes: On 2026-12-08 the server runs on `127.0.0.1:8420` via `scripts/start-db.sh`; a `RETURN 1;` query with the `.env` credentials (`SURREAL_USER`, `SURREAL_PASS`) returned OK. `Cargo.toml` has no dependencies; `src/main.rs` is the cargo template. Agreed: namespace `academia_search`, one database per collection, named by `--collection`. Schema needs an HNSW index (4096 dims) and a BM25 full-text index (DESIGN.md §5). Rust >= 1.95 for SurrealDB SDK 4.x (README.md). Error when server down: CLAUDE.md Constraints.
 

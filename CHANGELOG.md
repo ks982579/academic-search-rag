@@ -8,6 +8,8 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
 ### Added
 
 - `init --collection <name>` creates the collection's database, tables and search indexes in SurrealDB. Safe to run again. ACSRCH-00001
