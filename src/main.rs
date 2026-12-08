@@ -1,4 +1,7 @@
 mod cli;
+// Used from ACSRCH-00005 (index); remove then.
+#[allow(dead_code)]
+mod citation;
 mod collection;
 mod config;
 mod db;

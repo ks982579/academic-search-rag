@@ -58,9 +58,13 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-08 | Collection name `[a-z][a-z0-9_]{0,63}`, backticked in SurrealQL | It is interpolated into `DEFINE DATABASE`; backticks let keywords such as `null` work | ACSRCH-00001 |
 | 2026-12-08 | Namespace `academia_search`; tables `paper`, `passage`; analyzer `blank,class,punct` + `lowercase,snowball(english)`; BM25 and HNSW (4096, COSINE) indexes | Verified on SurrealDB 4.0.2. Lowercase finds `WER` as `wer` | ACSRCH-00001 |
 | 2026-12-08 | 5 s connect timeout | A listener that never answers made the SDK wait forever | ACSRCH-00001 |
+| 2026-12-08 | Several `.ris` (or `.bib`) in a folder: `citation.ris` first, then the others by file name | User's choice. 43 folders hold several `.ris`, mostly the same paper from two exports; this rule picks the published year in 4 of the 5 folders whose years differ | ACSRCH-00002 |
+| 2026-12-08 | Fields fall back one by one: each of title, authors, year comes from the first source that has it | User's choice. All sources in one folder describe the same paper | ACSRCH-00002 |
+| 2026-12-08 | Own RIS and front matter readers; `.bib` through the `biblatex` crate | No maintained small RIS crate; `serde_yaml` is deprecated and `serde_yml` unsound (RUSTSEC-2025-0068); `biblatex` decodes LaTeX escapes and name parts | ACSRCH-00002 |
+| 2026-12-08 | A bad citation file is a warning, not an error; only "no title from any source" fails | One broken export must not stop an index run. 1 real `.bib` fails to parse (`expected comma`), in a folder with a `.ris` | ACSRCH-00002 |
 
 ## 6. Open questions
 
 1. `capability_of_llm-based_ai_to_verbalize_math-a__case_study` holds a 464-page
    proceedings volume (1.1 MB `paper.md`). Indexed as it is for now.
-2. 43 folders hold more than one `.ris` file. Which one wins is open.
+2. ~~43 folders hold more than one `.ris` file. Which one wins is open.~~ Decided 2026-12-08: `citation.ris` first, then by file name (§5, ACSRCH-00002).
