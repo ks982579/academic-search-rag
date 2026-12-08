@@ -27,7 +27,7 @@ Each paper folder holds a `paper.md` (converted from PDF by researchinator's
 runs a vector search and a keyword (BM25) search and merges them with reciprocal rank
 fusion. Each collection (for example the thesis papers) is its own database.
 
-Status: design only. See [DESIGN.md](DESIGN.md).
+Status: `init` works; `index` and `search` are not built yet. See [DESIGN.md](DESIGN.md) and [TICKETS.md](TICKETS.md).
 
 ## Features
 
@@ -78,14 +78,26 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
    The first start creates the root user from `.env`. Changing `.env` later does not
    change that user's password.
 
-<!-- TODO: build, run, test once the CLI exists. -->
+3. Create a collection's database and schema (safe to run again):
+
+   ```bash
+   cargo run -- init --collection thesis
+   ```
+
+   Collection names: a lowercase letter, then up to 63 lowercase letters, digits or `_`.
+
+4. Run the checks (needs `surreal` on `PATH`; the first build takes about 4 minutes):
+
+   ```bash
+   cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+   ```
 
 ## Configuration
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SURREAL_USER` (`.env`) | none, required | SurrealDB root user |
-| `SURREAL_PASS` (`.env`) | none, required | SurrealDB root password |
+| `SURREAL_USER` (environment or `.env`) | none, required | SurrealDB root user. The environment wins over `.env` |
+| `SURREAL_PASS` (environment or `.env`) | none, required | SurrealDB root password. Unquoted values must not contain characters bash would change; use single quotes |
 | Server address | `127.0.0.1:8420` | Set in `scripts/start-db.sh` |
 | Data folder | `~/.local/share/surrealdb/` | Set in `scripts/start-db.sh` |
 

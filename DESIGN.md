@@ -53,6 +53,11 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-08 | Server started by `scripts/start-db.sh`: `surrealkv://` storage, bound to `127.0.0.1:8420` | `rocksdb://` is deprecated in 4.0.2 (server log). Port 8000 is common; 8420 was free. Local only | |
 | 2026-12-08 | Credentials in `.env` (git-ignored) at the repo root: `SURREAL_USER`, `SURREAL_PASS`. The script exports them; `surreal start` reads them itself | SurrealDB's own variable names (`surreal start --help`). Environment keeps the password out of `ps` output. `surreal` creates the root user only on first start | |
 | 2026-12-08 | Bibliographic facts: any `*.ris` in the folder first, then `*.bib`, then the `paper.md` YAML front matter (`title`, `author`) | User's choice. 304 of 306 folders hold a `.ris` or `.bib`, 114 of them not named `citation.*`. All 306 `paper.md` have `title:`, 141 `author:`, none a year | |
+| 2026-12-08 | CLI credentials: process env `SURREAL_USER`/`SURREAL_PASS`, else the repo `.env` found via `CARGO_MANIFEST_DIR` | The skill runs the CLI from other folders; one `.env` serves the script and the CLI | ACSRCH-00001 |
+| 2026-12-08 | Own `.env` parser that rejects any value bash would read differently (unquoted specials, `~`, CRLF) | The server's root password was set from bash `source`; a mismatch would look like wrong credentials | ACSRCH-00001 |
+| 2026-12-08 | Collection name `[a-z][a-z0-9_]{0,63}`, backticked in SurrealQL | It is interpolated into `DEFINE DATABASE`; backticks let keywords such as `null` work | ACSRCH-00001 |
+| 2026-12-08 | Namespace `academia_search`; tables `paper`, `passage`; analyzer `blank,class,punct` + `lowercase,snowball(english)`; BM25 and HNSW (4096, COSINE) indexes | Verified on SurrealDB 4.0.2. Lowercase finds `WER` as `wer` | ACSRCH-00001 |
+| 2026-12-08 | 5 s connect timeout | A listener that never answers made the SDK wait forever | ACSRCH-00001 |
 
 ## 6. Open questions
 
