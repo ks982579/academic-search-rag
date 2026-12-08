@@ -8,6 +8,8 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Each paper's title, authors and year are read from its folder: any `*.ris` (`citation.ris` first, then by file name), then any `*.bib`, then `paper.md` front matter. A field missing in one file comes from the next. Unreadable files are skipped with a warning. Not yet used by a command. ACSRCH-00002
