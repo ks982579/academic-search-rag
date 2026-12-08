@@ -4,11 +4,17 @@ use biblatex::{Bibliography, ChunksExt, DateValue, Datetime, Entry, PermissiveTy
 
 use super::{CitationFields, SourceError, clean_title};
 
+/// biblatex rejects a whole file on these month spellings, which real
+/// citation.bib files use; only the exact case seen is defined.
+const MONTH_DEFINITIONS: &str =
+    "@string{Sept = \"September\"}\n@string{June = \"June\"}\n@string{July = \"July\"}\n";
+
 /// Reads title, authors and year from the first entry of a `.bib` text.
 /// Later entries are ignored: a paper folder's bib describes one paper.
 pub fn parse_bibtex(text: &str) -> Result<CitationFields, SourceError> {
+    let text_with_months: String = format!("{MONTH_DEFINITIONS}{text}");
     let bibliography: Bibliography =
-        Bibliography::parse(text).map_err(|error| SourceError(error.to_string()))?;
+        Bibliography::parse(&text_with_months).map_err(|error| SourceError(error.to_string()))?;
     let entry: &Entry = bibliography
         .iter()
         .next()
@@ -29,9 +35,18 @@ fn read_authors(entry: &Entry) -> Vec<String> {
     let people: Vec<Person> = entry.author().unwrap_or_default();
     people
         .iter()
+        .filter(|person| !is_others_marker(person))
         .map(format_person)
         .filter(|name| !name.is_empty())
         .collect()
+}
+
+/// `and others` parses as a person named `others`: not a real author.
+fn is_others_marker(person: &Person) -> bool {
+    person.name == "others"
+        && person.given_name.is_empty()
+        && person.prefix.is_empty()
+        && person.suffix.is_empty()
 }
 
 /// `prefix Last, Given, suffix`, empty parts omitted: `van Esch, Daan`.
@@ -140,5 +155,28 @@ mod tests {
     #[test]
     fn no_entries_is_an_error_value() {
         assert!(parse_bibtex("% only a comment\n").is_err());
+    }
+
+    #[test]
+    fn accepts_sept_june_july_month_names() {
+        for month in ["Sept", "June", "July"] {
+            let text = format!(
+                "@inproceedings{{k,\n  title = {{T}},\n  year = {{2019}},\n  month = {month},\n  pages = {{306-310}}\n}}"
+            );
+            let fields = parse_bibtex(&text).unwrap_or_else(|error| panic!("{month}: {error}"));
+            assert_eq!(fields.year, Some(2019), "{month}");
+        }
+    }
+
+    #[test]
+    fn drops_others_author() {
+        let text = "@misc{k, title = {T}, author = {Smith, John and others}, year = {2017}}";
+        assert_eq!(parse_bibtex(text).unwrap().authors, ["Smith, John"]);
+    }
+
+    #[test]
+    fn keeps_author_whose_name_contains_others() {
+        let text = "@misc{k, title = {T}, author = {Smith, Others}, year = {2017}}";
+        assert_eq!(parse_bibtex(text).unwrap().authors, ["Smith, Others"]);
     }
 }

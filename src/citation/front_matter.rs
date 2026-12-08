@@ -8,7 +8,9 @@ use super::{CitationFields, SourceError, clean_title};
 /// always empty: front matter has no year key.
 pub fn parse_front_matter(text: &str) -> Result<CitationFields, SourceError> {
     let lines: Vec<&str> = front_matter_lines(text)?;
-    let title: Option<String> = key_value(&lines, "title")?.map(|raw| clean_title(&raw));
+    let title: Option<String> = key_value(&lines, "title")?
+        .map(|raw| clean_title(&raw))
+        .filter(|title| !title.is_empty());
     let authors: Vec<String> = key_value(&lines, "author")?
         .map(|raw| split_authors(&raw))
         .unwrap_or_default();
@@ -201,5 +203,21 @@ mod tests {
     #[test]
     fn multi_line_value_is_error() {
         assert!(parse_front_matter(&document("title: >\n  folded text\n")).is_err());
+    }
+
+    #[test]
+    fn empty_title_gives_none() {
+        assert_eq!(
+            parse_front_matter(&document("title: \"\"\n"))
+                .unwrap()
+                .title,
+            None
+        );
+    }
+
+    #[test]
+    fn title_empty_after_cleanup_gives_none() {
+        let text = document("title: \"<scp></scp>\"\n");
+        assert_eq!(parse_front_matter(&text).unwrap().title, None);
     }
 }

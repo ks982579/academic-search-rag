@@ -142,7 +142,7 @@ fn collect_fields(
 ) {
     let outcome: Result<CitationFields, String> =
         read_text(&source_file.path).and_then(|text| match source_file.kind {
-            SourceKind::Ris => Ok(parse_ris(&text)),
+            SourceKind::Ris => parse_ris(&text).map_err(|error| error.to_string()),
             SourceKind::Bib => parse_bibtex(&text).map_err(|error| error.to_string()),
         });
     record_outcome(&source_file.file_name, outcome, all_fields, warnings);
@@ -319,6 +319,63 @@ mod tests {
     #[test]
     fn empty_folder_is_no_title() {
         let folder = TestFolder::new();
+        assert!(matches!(
+            read_citation(folder.path()),
+            Err(CitationError::NoTitle { .. })
+        ));
+    }
+
+    fn source(file_name: &str, kind: SourceKind) -> SourceFile {
+        SourceFile {
+            kind,
+            file_name: file_name.to_string(),
+            path: PathBuf::from(file_name),
+        }
+    }
+
+    #[test]
+    fn sources_sort_in_documented_order() {
+        let mut sources = [
+            source("z.ris", SourceKind::Ris),
+            source("citation.bib", SourceKind::Bib),
+            source("b.ris", SourceKind::Ris),
+            source("a.bib", SourceKind::Bib),
+            source("Citation.RIS", SourceKind::Ris),
+        ];
+        sources.sort_by_key(source_order);
+        let names: Vec<&str> = sources.iter().map(|s| s.file_name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Citation.RIS", "b.ris", "z.ris", "citation.bib", "a.bib"]
+        );
+    }
+
+    #[test]
+    fn ris_without_tag_lines_warns() {
+        let folder = TestFolder::new();
+        folder.add_file("a.ris", b"<html><body>saved page</body></html>");
+        folder.add_file("paper.md", b"---\ntitle: \"Fallback\"\n---\n");
+        let citation = read(&folder);
+        assert_eq!(citation.title, "Fallback");
+        assert_eq!(citation.warnings[0].file_name, "a.ris");
+    }
+
+    #[test]
+    fn bom_prefixed_ris_parses_without_warning() {
+        let folder = TestFolder::new();
+        folder.add_file(
+            "a.ris",
+            b"\xef\xbb\xbfTY  - JOUR\nTI  - BOM title\nER  - \n",
+        );
+        let citation = read(&folder);
+        assert_eq!(citation.title, "BOM title");
+        assert!(citation.warnings.is_empty());
+    }
+
+    #[test]
+    fn only_source_with_empty_title_is_no_title() {
+        let folder = TestFolder::new();
+        folder.add_file("a.ris", b"TI  - <scp></scp>\nAU  - A\nER  - \n");
         assert!(matches!(
             read_citation(folder.path()),
             Err(CitationError::NoTitle { .. })
