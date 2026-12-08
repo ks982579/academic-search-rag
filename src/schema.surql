@@ -1,7 +1,7 @@
 DEFINE NAMESPACE IF NOT EXISTS {namespace};
 USE NS {namespace};
-DEFINE DATABASE IF NOT EXISTS {collection};
-USE NS {namespace} DB {collection};
+DEFINE DATABASE IF NOT EXISTS `{collection}`;
+USE NS {namespace} DB `{collection}`;
 DEFINE TABLE IF NOT EXISTS paper SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS folder ON paper TYPE string;
 DEFINE FIELD IF NOT EXISTS content_sha256 ON paper TYPE string;

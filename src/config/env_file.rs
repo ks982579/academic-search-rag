@@ -10,7 +10,7 @@ pub struct EnvSyntaxError {
     pub reason: String,
 }
 
-const UNQUOTED_FORBIDDEN: &str = " \t\r\n#$\\`'\";&|<>()*?[]{}!";
+const UNQUOTED_FORBIDDEN: &str = " \t\r\n#$\\`'\";&|<>()*?[]{}!~";
 const DOUBLE_QUOTED_FORBIDDEN: &str = "$\\`\"";
 const QUOTING_ADVICE: &str = "use single quotes around the value";
 
@@ -103,6 +103,8 @@ mod tests {
             ("P=", ""),
             ("P=''", ""),
             ("P=a=b", "a=b"),
+            ("P='~'", "~"),
+            ("P=\"~/x\"", "~/x"),
             ("  P=abc  ", "abc"),
         ];
         for (line, expected) in table {
@@ -121,6 +123,9 @@ mod tests {
             "P=a'b",
             "P=a\"b",
             "P=a;b",
+            "P=~",
+            "P=~/x",
+            "P=a:~",
             "P=a\rb",
             "P=\"a$b\"",
             "P=\"a`b\"",

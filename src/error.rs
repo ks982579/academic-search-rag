@@ -14,7 +14,11 @@ pub enum AppError {
     )]
     InvalidCollectionName { name: String },
 
-    #[error("Cannot read credentials file {}: {reason}.", path.display())]
+    #[error(
+        "Cannot read credentials file {}: {reason}. Create this file, or set SURREAL_USER \
+         and SURREAL_PASS in the environment.",
+        path.display()
+    )]
     EnvFileUnreadable { path: PathBuf, reason: String },
 
     #[error("{}:{line}: {reason}", path.display())]

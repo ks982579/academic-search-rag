@@ -191,6 +191,8 @@ mod tests {
         let message: String = error.to_string();
         assert!(matches!(error, AppError::EnvFileUnreadable { .. }));
         assert!(message.contains("/nonexistent/acsrch/.env"), "{message}");
+        assert!(message.contains("SURREAL_USER"), "{message}");
+        assert!(message.contains("SURREAL_PASS"), "{message}");
     }
 
     #[test]
