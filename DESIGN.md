@@ -1,0 +1,58 @@
+# academia_search: design
+
+> Status: idea
+>
+> **Decided:** Rust CLI (§5) · SurrealDB server (§5) · Ollama `qwen3-embedding:8b` (§5) ·
+> hybrid search with RRF (§5) · one database per collection (§5)
+>
+> Last updated: 2026-12-08
+
+What the project is for and the decisions that shape it. How the code is built is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## 1. Problem
+
+The user's thesis library holds about 300 papers as markdown (`paper.md`, about 22 MB).
+Finding which papers say what means opening them one by one. Claude Code cannot search
+them either without reading whole files.
+
+## 2. Goals
+
+1. `index <folder> --collection <name>` indexes every paper folder with a `paper.md`.
+2. Re-running `index` re-embeds only papers whose `paper.md` changed (SHA-256), and
+   removes papers whose folder or `paper.md` is gone.
+3. `search "<question>" --collection <name>` returns the best passages, each with title,
+   authors, year (from `citation.ris` / `citation.bib`), section, folder and text.
+4. `search --json` gives the same results for a Claude Code skill.
+5. Exact terms (MathSpeak, WER, MathML) are found by keyword, not only by meaning.
+
+## 3. Non-goals
+
+- No answer generation. Claude answers from the returned passages.
+- No PDF conversion. researchinator's `paper-convert` does that.
+- No indexing of `brief.md`, `summary.md` or the user's notes. `paper.md` only.
+- Does not start or manage the SurrealDB server.
+
+## 4. Users
+
+The user (one person), from the terminal, and Claude Code through a skill.
+
+## 5. Decisions
+
+| Date | Decision | Why | Ticket |
+|---|---|---|---|
+| 2026-12-07 | Rust, separate project from researchinator | User's choice | |
+| 2026-12-07 | SurrealDB 4.x | User's go-to database. 4.x has HNSW, BM25 full-text and `search::rrf` built in (surrealdb.com/docs/surrealql/functions/database/search) | |
+| 2026-12-08 | Embeddings from Ollama `/api/embed`, model `qwen3-embedding:8b` (4.7 GB, 4096 dims) | fastembed-rs runs Qwen3 on Candle; its CUDA build needs CUDA ≥ 12.8 for the RTX 5070 Ti (sm_120); installed nvcc is 12.0. Ollama ships its own CUDA runtime | |
+| 2026-12-08 | Queries get Qwen's instruction prefix `Instruct: …\nQuery:`; passages get none | Model card: no instruction costs 1–5% retrieval quality (huggingface.co/Qwen/Qwen3-Embedding-8B) | |
+| 2026-12-08 | SurrealDB server, not embedded. Data in `~/.local/share/surrealdb/`. User starts it | Embedded SurrealKV allows one process at a time: a search would fail during an index run | |
+| 2026-12-08 | One SurrealDB database per collection | Thesis papers must not mix with the larger library | |
+| 2026-12-08 | Chunks: split at headings, ~1,500 chars, one-paragraph overlap; title + section prefixed | Carried from the researchinator plan | |
+| 2026-12-08 | Display formulas (`$$` blocks) never split, kept with the paragraph before. Long paragraphs split at sentence ends, never inside `$…$`. Tables split between rows, header repeated | No half formulas in a chunk. 1,866 `$$` blocks in 300 papers; 428 prose paragraphs and 298 tables over 1,500 chars | |
+| 2026-12-08 | Skip the References section: from its heading to the next heading of the same or higher level. No heading: references stay indexed for now | Reference titles match queries and add noise. 289 of 300 papers have the heading. Same-level stop keeps appendices | |
+
+## 6. Open questions
+
+1. `capability_of_llm-based_ai_to_verbalize_math-a__case_study` holds a 464-page
+   proceedings volume (1.1 MB `paper.md`). Indexed as it is for now.
+2. Credentials: file location and variable names. <!-- TODO -->
