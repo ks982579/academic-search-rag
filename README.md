@@ -22,7 +22,7 @@ used from the terminal and from Claude Code.
 ## About
 
 Each paper folder holds a `paper.md` (converted from PDF by researchinator's
-`paper-convert`) and a `citation.ris` or `citation.bib`. `academia_search` splits each
+`paper-convert`) and usually one or more `*.ris` or `*.bib` citation files. `academia_search` splits each
 `paper.md` into passages, embeds them with Ollama, and stores them in SurrealDB. A search
 runs a vector search and a keyword (BM25) search and merges them with reciprocal rank
 fusion. Each collection (for example the thesis papers) is its own database.
@@ -90,6 +90,12 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
    ```bash
    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+   ```
+
+5. Optional: check citation reading on a real library folder. Read-only; prints counts and the folders with gaps:
+
+   ```bash
+   ACSRCH_LIBRARY=<library folder> cargo test real_library -- --ignored --nocapture
    ```
 
 ## Configuration
