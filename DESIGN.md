@@ -50,9 +50,12 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-08 | Chunks: split at headings, ~1,500 chars, one-paragraph overlap; title + section prefixed | Carried from the researchinator plan | |
 | 2026-12-08 | Display formulas (`$$` blocks) never split, kept with the paragraph before. Long paragraphs split at sentence ends, never inside `$…$`. Tables split between rows, header repeated | No half formulas in a chunk. 1,866 `$$` blocks in 300 papers; 428 prose paragraphs and 298 tables over 1,500 chars | |
 | 2026-12-08 | Skip the References section: from its heading to the next heading of the same or higher level. No heading: references stay indexed for now | Reference titles match queries and add noise. 289 of 300 papers have the heading. Same-level stop keeps appendices | |
+| 2026-12-08 | Server started by `scripts/start-db.sh`: `surrealkv://` storage, bound to `127.0.0.1:8420` | `rocksdb://` is deprecated in 4.0.2 (server log). Port 8000 is common; 8420 was free. Local only | |
+| 2026-12-08 | Credentials in `.env` (git-ignored) at the repo root: `SURREAL_USER`, `SURREAL_PASS`. The script exports them; `surreal start` reads them itself | SurrealDB's own variable names (`surreal start --help`). Environment keeps the password out of `ps` output. `surreal` creates the root user only on first start | |
+| 2026-12-08 | Bibliographic facts: any `*.ris` in the folder first, then `*.bib`, then the `paper.md` YAML front matter (`title`, `author`) | User's choice. 304 of 306 folders hold a `.ris` or `.bib`, 114 of them not named `citation.*`. All 306 `paper.md` have `title:`, 141 `author:`, none a year | |
 
 ## 6. Open questions
 
 1. `capability_of_llm-based_ai_to_verbalize_math-a__case_study` holds a 464-page
    proceedings volume (1.1 MB `paper.md`). Indexed as it is for now.
-2. Credentials: file location and variable names. <!-- TODO -->
+2. 43 folders hold more than one `.ris` file. Which one wins is open.

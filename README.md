@@ -58,18 +58,36 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ### Prerequisites
 
 - Rust ≥ 1.95 (SurrealDB Rust SDK 4.x needs it; developed on 1.98.1)
-- SurrealDB 4.x server, started by you (`surreal start`)
+- SurrealDB 4.x server, started by you with `scripts/start-db.sh`
 - Ollama with `qwen3-embedding:8b` pulled
 
 ### Steps
 
-<!-- TODO: clone, install, build, run, test. Explicit commands, in order. -->
+1. Copy the credentials template and fill in a username and password:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Start the database in its own terminal (Ctrl+C stops it):
+
+   ```bash
+   ./scripts/start-db.sh
+   ```
+
+   The first start creates the root user from `.env`. Changing `.env` later does not
+   change that user's password.
+
+<!-- TODO: build, run, test once the CLI exists. -->
 
 ## Configuration
 
 | Setting | Default | Purpose |
 |---|---|---|
-| <!-- TODO: env var, flag or config key --> | | |
+| `SURREAL_USER` (`.env`) | none, required | SurrealDB root user |
+| `SURREAL_PASS` (`.env`) | none, required | SurrealDB root password |
+| Server address | `127.0.0.1:8420` | Set in `scripts/start-db.sh` |
+| Data folder | `~/.local/share/surrealdb/` | Set in `scripts/start-db.sh` |
 
 ## Security
 

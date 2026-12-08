@@ -16,7 +16,8 @@ through a skill.
   they will later move into the larger library.
 - **Collections stay separate.** One SurrealDB database per collection. A search reads
   one collection only.
-- **Bibliographic facts come from `citation.ris` / `citation.bib`**, never from a model.
+- **Bibliographic facts come from the folder's `*.ris`, then `*.bib`, then `paper.md`'s
+  YAML front matter**, never from a model.
 - **The user starts the database** (`surreal start`, own script). The tool does not
   start it. If it is not running, fail with a clear message.
 - **Credentials never in git.**
