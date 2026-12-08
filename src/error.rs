@@ -1,0 +1,27 @@
+//! The project's error type. No message may contain the database password.
+
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum AppError {
+    #[error(
+        "Invalid collection name '{name}'. Use a lowercase letter, then lowercase letters, \
+         digits or underscores, 64 characters at most: [a-z][a-z0-9_]{{0,63}}."
+    )]
+    InvalidCollectionName { name: String },
+
+    #[error("Cannot read credentials file {}: {reason}.", path.display())]
+    EnvFileUnreadable { path: PathBuf, reason: String },
+
+    #[error("{}:{line}: {reason}", path.display())]
+    EnvFileSyntax {
+        path: PathBuf,
+        line: usize,
+        reason: String,
+    },
+
+    #[error("{variable} is missing or empty in {}.", path.display())]
+    CredentialMissing { variable: String, path: PathBuf },
+}
