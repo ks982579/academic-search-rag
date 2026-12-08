@@ -23,7 +23,7 @@ commits on main.
 
 - [ ] ACSRCH-00002
 	- Type: Task
-	- Status: Backlog
+	- Status: In Progress
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like each paper's title, authors and year read from its own citation files, so search results name papers correctly without a model guessing.
 	- Notes: On 2026-12-08, in `~/Projects/researchinator/research/000_ver_maths_papers/`: 306 folders hold `paper.md`; 304 hold a `.ris` or `.bib`; 114 of those are not named `citation.*` (example: `a_call_for_clarity_in_reporting_bleu_scores/mcr6arx5qr.ris`); 2 hold neither. 43 folders hold more than one `.ris` (which wins is open, DESIGN.md §6). Order: `*.ris`, then `*.bib`, then `paper.md` YAML front matter. Front matter: `title:` in all 306, `author:` in 141, year in 0. No database needed; testable on the real folder.
