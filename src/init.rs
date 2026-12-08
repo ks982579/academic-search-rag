@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::collection::CollectionName;
 use crate::config::{CredentialSource, Credentials, load_credentials};
-use crate::db::Database;
+use crate::db::{CONNECT_TIMEOUT, Database};
 use crate::error::AppError;
 use crate::schema::ensure_collection_schema;
 
@@ -18,7 +18,8 @@ pub async fn run_init(
     let collection: CollectionName = CollectionName::parse(raw_collection)?;
     let (credentials, source): (Credentials, CredentialSource) =
         load_credentials(read_env, env_file_path)?;
-    let database: Database = Database::connect(endpoint, &credentials, &source).await?;
+    let database: Database =
+        Database::connect(endpoint, &credentials, &source, CONNECT_TIMEOUT).await?;
     ensure_collection_schema(&database, &collection).await?;
     Ok(collection)
 }

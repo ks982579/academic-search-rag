@@ -3,6 +3,8 @@
 #[cfg(test)]
 pub mod test_server;
 
+use std::time::Duration;
+
 use surrealdb::Surreal;
 use surrealdb::engine::any::{self, Any};
 use surrealdb::opt::auth::Root;
@@ -14,12 +16,31 @@ use crate::error::AppError;
 /// Matches the bind address in `scripts/start-db.sh`.
 pub const ENDPOINT: &str = "ws://127.0.0.1:8420";
 
+/// Local server answers in milliseconds; the SDK itself waits 25 s or more on a silent port.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Database {
     client: Surreal<Any>,
 }
 
 impl Database {
     pub async fn connect(
+        endpoint: &str,
+        credentials: &Credentials,
+        credential_source: &CredentialSource,
+        timeout: Duration,
+    ) -> Result<Self, AppError> {
+        let attempt = Self::connect_and_sign_in(endpoint, credentials, credential_source);
+        tokio::time::timeout(timeout, attempt)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                Err(AppError::DatabaseUnreachable {
+                    endpoint: endpoint.to_string(),
+                })
+            })
+    }
+
+    async fn connect_and_sign_in(
         endpoint: &str,
         credentials: &Credentials,
         credential_source: &CredentialSource,
@@ -103,6 +124,10 @@ fn translate_query_error(error: surrealdb::Error) -> AppError {
 mod tests {
     use super::test_server::TestServer;
     use super::*;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
     fn credentials(username: &str, password: &str) -> Credentials {
         Credentials {
@@ -118,6 +143,7 @@ mod tests {
             &endpoint,
             &credentials("t", "t"),
             &CredentialSource::ProcessEnvironment,
+            TEST_TIMEOUT,
         )
         .await;
         let error: AppError = result.err().expect("dead port must fail");
@@ -125,12 +151,47 @@ mod tests {
         assert!(error.to_string().contains("scripts/start-db.sh"));
     }
 
+    // A refused port fails in well under a second; the 5 s timeout must not be what ends it.
+    #[tokio::test]
+    async fn dead_port_fails_fast_by_refusal_not_by_timeout() {
+        let endpoint: String = TestServer::unused_endpoint();
+        let started = Instant::now();
+        let source = CredentialSource::ProcessEnvironment;
+        let _ = Database::connect(&endpoint, &credentials("t", "t"), &source, TEST_TIMEOUT).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_to_silent_listener_times_out_as_unreachable() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        let source = CredentialSource::ProcessEnvironment;
+        let login = credentials("t", "t");
+        let attempt = Database::connect(&endpoint, &login, &source, Duration::from_millis(300));
+        // Outer guard: without the timeout the SDK waits 25 s or more.
+        let guarded = tokio::time::timeout(Duration::from_secs(5), attempt).await;
+        let error: AppError = guarded
+            .expect("connect must honour its own timeout")
+            .err()
+            .unwrap();
+        assert_eq!(error, AppError::DatabaseUnreachable { endpoint });
+    }
+
     #[tokio::test]
     async fn connect_with_wrong_password_reports_rejected() {
         let server = TestServer::start("t", "t");
         let source = CredentialSource::ProcessEnvironment;
-        let result =
-            Database::connect(&server.endpoint(), &credentials("t", "wrongpw"), &source).await;
+        let result = Database::connect(
+            &server.endpoint(),
+            &credentials("t", "wrongpw"),
+            &source,
+            TEST_TIMEOUT,
+        )
+        .await;
         let error: AppError = result.err().expect("wrong password must fail");
         assert_eq!(
             error,
@@ -145,7 +206,8 @@ mod tests {
     async fn connect_with_right_password_runs_scripts() {
         let server = TestServer::start("t", "t");
         let source = CredentialSource::ProcessEnvironment;
-        let database = Database::connect(&server.endpoint(), &credentials("t", "t"), &source)
+        let endpoint: String = server.endpoint();
+        let database = Database::connect(&endpoint, &credentials("t", "t"), &source, TEST_TIMEOUT)
             .await
             .unwrap();
         database.run_script("RETURN 1;").await.unwrap();

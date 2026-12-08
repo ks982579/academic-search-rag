@@ -1,0 +1,31 @@
+//! Runs the real binary. Only invalid names are used here: the binary connects to the
+//! fixed endpoint ws://127.0.0.1:8420 and tests must never reach it.
+
+use std::process::{Command, Output};
+
+fn run_init_with_collection(name: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .args(["init", "--collection", name])
+        .output()
+        .expect("run academia_search")
+}
+
+#[test]
+fn invalid_collection_name_exits_1_and_states_the_rule() {
+    for name in ["Thesis Papers", "my-papers", "1abc"] {
+        let output: Output = run_init_with_collection(name);
+        let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
+        assert!(stderr.contains("[a-z][a-z0-9_]{0,63}"), "{name}: {stderr}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn missing_collection_is_a_clap_usage_error_with_exit_2() {
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .arg("init")
+        .output()
+        .expect("run academia_search");
+    assert_eq!(output.status.code(), Some(2));
+}

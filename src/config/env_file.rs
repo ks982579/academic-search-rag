@@ -41,7 +41,8 @@ fn parse_line(line: &str) -> Result<Option<(String, String)>, String> {
         .split_once('=')
         .ok_or_else(|| "expected KEY=value".to_string())?;
     if !is_valid_key(key) {
-        return Err(format!("invalid variable name '{key}'"));
+        // The text left of `=` may be a fragment of a multi-line secret: never echo it.
+        return Err("invalid variable name".to_string());
     }
     Ok(Some((key.to_string(), parse_value(raw_value)?)))
 }
@@ -171,6 +172,19 @@ mod tests {
         assert_eq!(value_of("P=abc", "P").as_deref(), Some("abc"));
         assert_eq!(value_of("P=abc\n", "P").as_deref(), Some("abc"));
         assert_eq!(value_of("P=abc\n\n", "P").as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn malformed_line_never_echoes_secret_fragments() {
+        let contents = "SURREAL_PASS=\"zq9x\nw y=k7\"\n";
+        let error: EnvSyntaxError = parse_env_file(contents).unwrap_err();
+        assert_eq!(error.line, 1);
+        for fragment in ["zq9x", "w y", "k7"] {
+            assert!(!error.reason.contains(fragment), "{}", error.reason);
+        }
+        let error: EnvSyntaxError = parse_env_file("A=1\nw y=k7\n").unwrap_err();
+        assert_eq!(error.line, 2);
+        assert!(!error.reason.contains("w y"), "{}", error.reason);
     }
 
     #[test]

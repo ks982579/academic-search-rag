@@ -222,6 +222,14 @@ mod tests {
     }
 
     #[test]
+    fn credential_source_display_names_the_variables_or_the_file() {
+        let from_file = CredentialSource::File(PathBuf::from("/some/dir/.env"));
+        assert!(from_file.to_string().contains("/some/dir/.env"));
+        let from_env: String = CredentialSource::ProcessEnvironment.to_string();
+        assert!(from_env.contains("SURREAL_USER") && from_env.contains("SURREAL_PASS"));
+    }
+
+    #[test]
     fn debug_output_hides_the_password() {
         let credentials = Credentials {
             username: "u".into(),

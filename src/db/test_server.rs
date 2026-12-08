@@ -6,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct TestServer {
     child: Child,
@@ -42,7 +43,7 @@ impl TestServer {
             if health_check_returns_ok(self.port) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(HEALTH_POLL_INTERVAL);
         }
         panic!(
             "surreal did not become healthy on port {} in time",
