@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::config::CredentialSource;
+
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum AppError {
     #[error(
@@ -24,4 +26,13 @@ pub enum AppError {
 
     #[error("{variable} is missing or empty in {}.", path.display())]
     CredentialMissing { variable: String, path: PathBuf },
+
+    #[error("Cannot reach SurrealDB at {endpoint}. Start it with scripts/start-db.sh.")]
+    DatabaseUnreachable { endpoint: String },
+
+    #[error("SurrealDB rejected the credentials from {credential_source}.")]
+    CredentialsRejected { credential_source: CredentialSource },
+
+    #[error("SurrealDB query failed: {message}")]
+    DatabaseQuery { message: String },
 }

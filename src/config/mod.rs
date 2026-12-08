@@ -34,6 +34,20 @@ pub enum CredentialSource {
     File(PathBuf),
 }
 
+impl std::fmt::Display for CredentialSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ProcessEnvironment => {
+                write!(
+                    formatter,
+                    "the environment variables {USER_VARIABLE} and {PASSWORD_VARIABLE}"
+                )
+            }
+            Self::File(path) => write!(formatter, "the file {}", path.display()),
+        }
+    }
+}
+
 /// The repo `.env`, found through the source directory baked in at build time.
 pub fn default_env_file_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(".env")
