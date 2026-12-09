@@ -19,6 +19,14 @@ flowchart LR
     init --> schema[schema.rs + schema.surql]
     schema --> db
     db --> surreal[(SurrealDB 127.0.0.1:8420)]
+    main --> index[index: run_index]
+    index --> walk[index/walk.rs]
+    index --> citation[citation]
+    index --> chunk[chunk]
+    index --> fingerprint[fingerprint.rs]
+    index --> embed[embed: Embedder]
+    embed --> ollama[(Ollama 127.0.0.1:11434)]
+    index --> db
 ```
 
 ## Module map
@@ -32,6 +40,8 @@ flowchart LR
 | `src/config/mod.rs` | `load_credentials`: process env first, then the repo `.env` (`CARGO_MANIFEST_DIR`) |
 | `src/config/env_file.rs` | Pure `.env` parser. Rejects any value bash `source` would read differently |
 | `src/db/mod.rs` | `Database` facade over `surrealdb`: connect with timeout, sign in, run script |
+| `src/db/papers.rs` | `use_collection`, `collection_exists` (`INFO FOR NS`), `list_papers`, `replace_paper` (one transaction: delete old passages and paper, create both), `remove_paper`. `StoredPaper`, `PaperRecord`, `PassageRecord` are project types; `SurrealValue` rows stay private. Writes retry a transaction conflict up to `MAX_WRITE_ATTEMPTS` (3) |
+| `src/db/root_cause.rs` | `pick_root_cause`: the first error that is not "not executed" or "cancelled"; used instead of the SDK's `check()`. `should_retry` |
 | `src/db/test_server.rs` | Test only: spawns `surreal start memory` on a free port |
 | `src/schema.rs`, `src/schema.surql` | Collection schema, `NAMESPACE`, `EMBEDDING_DIMENSIONS` |
 | `src/citation/mod.rs` | `CitationFields` per source, `SourceError`, `clean_title` (whitespace collapse over `styling_html::strip_styling_html`) |
@@ -51,6 +61,13 @@ flowchart LR
 | `src/embed/mod.rs` | `Embedder`: `embed_passages` (batches of `BATCH_SIZE` = 16, input order kept), `embed_query` (`Instruct: {QUERY_TASK}\nQuery:{question}`); shape check against `EMBEDDING_DIMENSIONS`; finds the too-long input by re-sending one at a time. `ENDPOINT` `http://127.0.0.1:11434`, `MODEL`, `CONTEXT_TOKENS` 8,192, `REQUEST_TIMEOUT` 120 s |
 | `src/embed/ollama.rs` | `OllamaClient` facade over `reqwest`: one `/api/embed` request (`truncate: false`, `num_ctx`), no proxy, `CONNECT_TIMEOUT` 5 s. Maps refused or connect timeout → unreachable; request timeout; 404 with Ollama's `not found` JSON → model missing; 400 context overflow → `EmbedReply::InputTooLong`; other status → failed |
 | `src/embed/stub_server.rs` | Test only: canned-reply HTTP server on a free port; records request bodies |
+| `src/fingerprint.rs` | `sha256_hex(parts)`: each part length-prefixed, lower-case hex. The only module that imports `sha2` |
+| `src/index/mod.rs` | `run_index`: the `index` command. `outcome_of` turns an `IndexReport` into the stdout summary and the exit error |
+| `src/index/walk.rs` | `find_paper_folders`: direct children, no dot names, holding `paper.md`. A folder whose `paper.md` cannot be checked (not "not found") is kept, so it fails visibly instead of being removed |
+| `src/index/paper.rs` | `inspect_paper` (citation, UTF-8 `paper.md`, fingerprint), `paper_fingerprint`, `build_records`, `classify_embed_error` (too-long input → that paper's passage position and section). `INDEX_FORMAT_VERSION` |
+| `src/index/plan.rs` | Pure: `make_plan` (new, changed, unchanged, removed), `check_library_matches` (stored papers' parent = the library) |
+| `src/index/report.rs` | Pure: summary, `indexed …`, warning and failure lines |
+| `src/index/test_library.rs` | Test only: temporary library; `deny_access` for unreadable folders |
 | `src/error.rs` | `AppError`: one variant per failure, user-facing messages |
 | `tests/cli.rs` | Runs the built binary: exit codes and stderr |
 
@@ -64,21 +81,34 @@ flowchart LR
 4. `Database::connect` connects to `db::ENDPOINT`, signs in as root, within `CONNECT_TIMEOUT`.
 5. `schema::ensure_collection_schema` fills `schema.surql` and runs it with `Database::run_script`. Every statement is `IF NOT EXISTS`.
 
-Citations (`citation::folder::read_citation`, not yet called by a command; ACSRCH-00005 will):
+`index <library> --collection <name>`:
+
+1. `CollectionName::parse`; the library path is canonicalised and must be a readable directory. Both before any connection.
+2. Credentials, `Database::connect`, `collection_exists` (else "Run init … first"), `ensure_collection_schema` (adds definitions an older `init` lacked), `use_collection`.
+3. `find_paper_folders` walks the library; none found is an error and nothing is removed.
+4. `check_library_matches`: every stored `paper.folder` must sit directly in this library, else `LibraryMismatch` and nothing changes.
+5. `inspect_paper` for every folder: citation, `paper.md` bytes, fingerprint = SHA-256 over `INDEX_FORMAT_VERSION`, `embed::MODEL`, title, authors, year, `paper.md`. A failure is a per-paper failure; the folder still counts as present.
+6. `make_plan` against `list_papers`: unchanged papers are skipped; papers gone from disk are removed with `remove_paper`.
+7. Each new or changed paper: `split_passages`, `embedding_input` per passage, one `embed_passages` call, then `replace_paper` in one transaction. Warnings print here. A too-long passage fails that paper only; any other Ollama or SurrealDB error stops the run, keeping papers already written.
+8. `outcome_of`: summary on stdout; any failed paper → `PapersFailed`, exit 1.
+
+`paper.folder` is the absolute canonical path of the paper folder; the record id is `type::record('paper', folder)`.
+
+Citations (`citation::folder::read_citation`, called by `index`):
 
 1. List regular, non-dot files in the paper folder. Sources in order: `*.ris`, then `*.bib` (extension case-insensitive; stem `citation` first, then file name byte order), then `paper.md`.
 2. Parse each source. A source that cannot be read or parsed becomes a `CitationWarning` naming the file; reading goes on.
 3. Per field (title, authors, year), the first source with a value wins. No title anywhere is `CitationError::NoTitle`.
 4. The folder is only read, never written.
 
-Passages (`chunk::split_passages`, not yet called by a command; ACSRCH-00005 will):
+Passages (`chunk::split_passages`, called by `index`):
 
 1. `split_front_matter` cuts the YAML front matter; unclosed front matter is a warning and the whole text is body.
 2. `blocks::parse_sections` scans lines: ATX headings start sections; ``` fences, `$$` formulas and `|` tables become blocks; picture text and image lines are dropped; `comments::remove_comments` cuts `<!-- -->` comments (nested); styling HTML is stripped. Each problem is a `MarkdownWarning` with its 1-based line in the file.
 3. `references::drop_references` removes each References section up to the next heading of the same or higher level.
 4. `pack::pack_section` packs each section's blocks into passages up to `TARGET_CHARS`, numbered by `position` across the paper. Stored `text` is bare; `embedding_input` adds title and section only for the vector.
 
-Vectors (`embed::Embedder`, not yet called by a command; ACSRCH-00005 and ACSRCH-00006 will):
+Vectors (`embed::Embedder`; `embed_passages` called by `index`, `embed_query` by ACSRCH-00006):
 
 1. `embed_passages` takes `embedding_input` strings; `embed_query` adds the instruction prefix to a question.
 2. Inputs go to Ollama in batches of 16 with `truncate: false` and `num_ctx` 8,192. Ollama's own default (4,096, silent truncation) is never used.
@@ -92,11 +122,12 @@ Each third-party package is used only through its wrapper
 
 | Package | Wrapper | Offers |
 |---|---|---|
-| `surrealdb` 4.0.2 (`protocol-ws`; `kv-mem` in tests) | `src/db/mod.rs` | `Database::connect`, `run_script` |
+| `surrealdb` 4.0.2 (`protocol-ws`; `kv-mem` in tests) | `src/db/` (`mod.rs`, `papers.rs`, `root_cause.rs`) | `Database::connect`, `run_script`, `use_collection`, `collection_exists`, `list_papers`, `replace_paper`, `remove_paper` |
 | `biblatex` 0.12 | `src/citation/bibtex.rs` | `parse_bibtex` → `CitationFields` |
 | `clap` 4 | `src/cli.rs` | `parse_command` → `Command` |
 | `reqwest` 0.13 (no default features, `json`; plain HTTP, no TLS) | `src/embed/ollama.rs` | `OllamaClient::embed` → `EmbedReply` |
 | `serde` 1 (derive), `serde_json` 1 | `src/embed/ollama.rs` (stub tests in `src/embed/` build JSON too) | Ollama request and reply bodies |
+| `sha2` 0.10 (already built by `surrealdb`; adds no crate) | `src/fingerprint.rs` | `sha256_hex` |
 | `thiserror` 2 | none (derive macro only, no runtime API) | `AppError` messages |
 | `tokio` 1 | none (runtime, platform) | `#[tokio::main]`, `time::timeout` |
 
@@ -105,7 +136,12 @@ Each third-party package is used only through its wrapper
 - `IF NOT EXISTS` keeps an old definition silently: changing a field type, the vector size or the analyzer needs an explicit migration (ACSRCH-00001 plan, Risks).
 - Endpoint `ws://127.0.0.1:8420` is a constant matching `scripts/start-db.sh`.
 - The `.env` path is baked in at build time; moving the repo needs a rebuild.
-- `citation`, `chunk`, `embed`, `spans` and `styling_html` are not called yet: `#[allow(dead_code)]` on them in `src/main.rs` until ACSRCH-00005.
+- `embed::QUERY_TASK` and `Embedder::embed_query` carry `#[allow(dead_code)]` until `search` (ACSRCH-00006) calls them.
+- `index` reads `paper.md` in place. `paper-convert` writes it with a plain copy, so a run during a conversion can index a half-written file; the next run sees a new fingerprint and fixes it.
+- A changed chunker or embedding input must bump `index::paper::INDEX_FORMAT_VERSION`, or unchanged papers keep their old passages.
+- A forced transaction conflict is not tested against the real database; the retry loop is tested with synthetic conflicts. Conflicts were seen on `mem://` only.
+- A collection is tied to one library path. Moving the library means a new collection and a full re-embed (no `drop` yet: ACSRCH-00015).
+- Disk: about 1.7 GB per 18,000 passages (scratch server, 2026-12-09).
 - Ollama address `http://127.0.0.1:11434` is a constant (`embed::ENDPOINT`); ACSRCH-00012 makes it configurable.
 - Text is not Unicode-normalised (NFC) before embedding. Ollama issue #20191 (open 2026-12-05): non-NFC accented or Indic text embeds differently from the reference tokenizer. Queries and passages go through the same path.
 - The connect-timeout test fills a never-accepting listener's queue; it relies on Linux dropping SYNs when the queue is full.
