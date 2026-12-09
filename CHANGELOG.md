@@ -8,6 +8,10 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- Passages and questions turn into 4096-number vectors with local Ollama `qwen3-embedding:8b`, 16 per request, context 8,192 tokens. Questions get Qwen's search instruction; passages none. Input too long for the model fails and names the input, never cut silently. Ollama down, model not pulled, no answer in 120 s, or a wrong-shaped reply each give a clear error. Proxy settings are ignored for Ollama. Not yet used by a command. ACSRCH-00004
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

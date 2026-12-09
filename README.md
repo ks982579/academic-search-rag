@@ -98,6 +98,12 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
    ACSRCH_LIBRARY=<library folder> cargo test real_library -- --ignored --nocapture
    ```
 
+6. Optional: check embedding against the running Ollama (needs `qwen3-embedding:8b` pulled; the first call loads the model, about 10 s):
+
+   ```bash
+   cargo test real_ollama -- --ignored
+   ```
+
 ## Configuration
 
 | Setting | Default | Purpose |
@@ -106,6 +112,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `SURREAL_PASS` (environment or `.env`) | none, required | SurrealDB root password. Unquoted values must not contain characters bash would change; use single quotes |
 | Server address | `127.0.0.1:8420` | Set in `scripts/start-db.sh` |
 | Data folder | `~/.local/share/surrealdb/` | Set in `scripts/start-db.sh` |
+| Ollama address | `http://127.0.0.1:11434` | Constant `embed::ENDPOINT`; proxy variables are ignored |
 
 ## Security
 
