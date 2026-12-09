@@ -39,6 +39,10 @@ const SILENT_HOLD: Duration = Duration::from_secs(30);
 
 impl StubOllama {
     pub fn start(canned: Vec<Canned>) -> Self {
+        assert!(
+            !canned.is_empty(),
+            "StubOllama needs at least one canned reply"
+        );
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub port");
         let endpoint = format!("http://{}", listener.local_addr().expect("stub address"));
         let state = Arc::new(Mutex::new(State {
@@ -114,4 +118,15 @@ fn write_reply(mut stream: TcpStream, status: u16, body: &str) {
         body.len()
     );
     let _ = stream.write_all(reply.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "at least one canned reply")]
+    fn start_without_replies_fails_clearly() {
+        StubOllama::start(Vec::new());
+    }
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::error::AppError;
 use crate::schema::EMBEDDING_DIMENSIONS;
-use ollama::{EmbedReply, OllamaClient};
+use ollama::{EmbedReply, HTTP_BAD_REQUEST, OllamaClient};
 
 pub const ENDPOINT: &str = "http://127.0.0.1:11434";
 pub const MODEL: &str = "qwen3-embedding:8b";
@@ -79,7 +79,10 @@ impl Embedder {
         first_index: usize,
     ) -> Result<AppError, AppError> {
         for (offset, input) in batch.iter().enumerate() {
-            if self.send(std::slice::from_ref(input)).await? == EmbedReply::InputTooLong {
+            let known_too_long: bool = batch.len() == 1;
+            if known_too_long
+                || self.send(std::slice::from_ref(input)).await? == EmbedReply::InputTooLong
+            {
                 return Ok(AppError::EmbeddingInputTooLong {
                     index: first_index + offset,
                     chars: input.chars().count(),
@@ -87,7 +90,7 @@ impl Embedder {
             }
         }
         Ok(AppError::EmbeddingFailed {
-            status: 400,
+            status: HTTP_BAD_REQUEST,
             message: "batch exceeded the context length but no single input did".to_string(),
         })
     }
@@ -317,5 +320,20 @@ mod tests {
                 model: "no-such-model:1".to_string()
             })
         );
+    }
+
+    #[tokio::test]
+    async fn single_too_long_input_is_not_re_sent() {
+        let too_long = r#"{"error":"the input length exceeds the context length"}"#;
+        let stub = StubOllama::start(vec![Canned::reply(400, too_long)]);
+        let error = Embedder::new(&stub.endpoint)
+            .embed_passages(&strings(&["abc"]))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            AppError::EmbeddingInputTooLong { index: 0, chars: 3 }
+        );
+        assert_eq!(stub.request_bodies().len(), 1);
     }
 }

@@ -16,9 +16,12 @@ pub enum EmbedReply {
     InputTooLong,
 }
 
+/// A local server accepts in milliseconds; matches `db::CONNECT_TIMEOUT`.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MODEL_MISSING_MESSAGE: &str = "not found";
 const CONTEXT_OVERFLOW_MESSAGE: &str = "exceeds the context length";
 const HTTP_OK: u16 = 200;
-const HTTP_BAD_REQUEST: u16 = 400;
+pub const HTTP_BAD_REQUEST: u16 = 400;
 const HTTP_NOT_FOUND: u16 = 404;
 
 pub struct OllamaClient {
@@ -53,8 +56,18 @@ struct ErrorResponse {
 
 impl OllamaClient {
     pub fn new(endpoint: &str, timeout: Duration) -> Self {
+        Self::build(endpoint, timeout, CONNECT_TIMEOUT)
+    }
+
+    fn build(endpoint: &str, timeout: Duration, connect_timeout: Duration) -> Self {
+        // no_proxy: HTTP_PROXY must not reroute calls to the local Ollama.
+        let http: reqwest::Client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(connect_timeout)
+            .build()
+            .expect("reqwest client with only proxy and timeout settings builds");
         Self {
-            http: reqwest::Client::new(),
+            http,
             endpoint: endpoint.to_string(),
             timeout,
         }
@@ -92,7 +105,8 @@ impl OllamaClient {
 
     // Any transport failure that is not a timeout means the server is not usable.
     fn transport_error(&self, error: &reqwest::Error) -> AppError {
-        if error.is_timeout() {
+        // A connect-phase timeout is also is_timeout(); it means "down", not "slow".
+        if error.is_timeout() && !error.is_connect() {
             AppError::OllamaTimeout {
                 endpoint: self.endpoint.clone(),
                 seconds: self.timeout.as_secs(),
@@ -109,7 +123,8 @@ fn interpret_reply(status: u16, body: &str, model: &str) -> Result<EmbedReply, A
     let message: String = error_message(body);
     match status {
         HTTP_OK => parse_vectors(body),
-        HTTP_NOT_FOUND => Err(AppError::EmbeddingModelMissing {
+        // A wrong path also answers 404, as plain text; only Ollama's JSON error names a model.
+        HTTP_NOT_FOUND if is_model_missing_error(body) => Err(AppError::EmbeddingModelMissing {
             model: model.to_string(),
         }),
         HTTP_BAD_REQUEST if message.contains(CONTEXT_OVERFLOW_MESSAGE) => {
@@ -117,6 +132,11 @@ fn interpret_reply(status: u16, body: &str, model: &str) -> Result<EmbedReply, A
         }
         _ => Err(AppError::EmbeddingFailed { status, message }),
     }
+}
+
+fn is_model_missing_error(body: &str) -> bool {
+    serde_json::from_str::<ErrorResponse>(body)
+        .is_ok_and(|response| response.error.contains(MODEL_MISSING_MESSAGE))
 }
 
 fn parse_vectors(body: &str) -> Result<EmbedReply, AppError> {
@@ -273,5 +293,83 @@ mod tests {
                 seconds: 0
             }
         );
+    }
+
+    #[tokio::test]
+    async fn unreadable_ok_body_is_failed() {
+        let stub = StubOllama::start(vec![Canned::reply(200, "{not json")]);
+        let error = embed_against(&stub, &["a"]).await.unwrap_err();
+        let AppError::EmbeddingFailed { status, message } = error else {
+            panic!("expected EmbeddingFailed, got {error:?}");
+        };
+        assert_eq!(status, 200);
+        assert!(message.contains("unreadable reply"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn plain_text_404_is_failed_not_model_missing() {
+        let stub = StubOllama::start(vec![Canned::reply(404, "404 page not found")]);
+        let error = embed_against(&stub, &["a"]).await.unwrap_err();
+        assert_eq!(
+            error,
+            AppError::EmbeddingFailed {
+                status: 404,
+                message: "404 page not found".to_string()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn json_404_without_not_found_is_failed() {
+        let stub = StubOllama::start(vec![Canned::reply(404, r#"{"error":"gone"}"#)]);
+        let error = embed_against(&stub, &["a"]).await.unwrap_err();
+        assert_eq!(
+            error,
+            AppError::EmbeddingFailed {
+                status: 404,
+                message: "gone".to_string()
+            }
+        );
+    }
+
+    // Child process, so the proxy variables never touch this process's environment.
+    #[test]
+    fn proxy_environment_is_ignored() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "embed::ollama::tests::ok_reply_gives_vectors_in_order",
+            ])
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env("ALL_PROXY", "http://127.0.0.1:9")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    // Fills the listen queue so further connects hang in the handshake.
+    #[tokio::test]
+    async fn connect_phase_timeout_is_unreachable_not_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let _queued: Vec<std::net::TcpStream> = (0..1024)
+            .map_while(|_| {
+                std::net::TcpStream::connect_timeout(
+                    &listener.local_addr().unwrap(),
+                    Duration::from_millis(50),
+                )
+                .ok()
+            })
+            .collect();
+        let error = OllamaClient::build(&endpoint, LONG_TIMEOUT, Duration::from_millis(200))
+            .embed(MODEL, &strings(&["a"]), CONTEXT)
+            .await
+            .unwrap_err();
+        assert_eq!(error, AppError::OllamaUnreachable { endpoint });
     }
 }
