@@ -29,10 +29,11 @@ commits on main.
 	- UserStory: As the researcher, I would like each paper's title, authors and year read from its own citation files, so search results name papers correctly without a model guessing.
 	- Notes: On 2026-12-08, in `~/Projects/researchinator/research/000_ver_maths_papers/`: 306 folders hold `paper.md`; 304 hold a `.ris` or `.bib`; 114 of those are not named `citation.*` (example: `a_call_for_clarity_in_reporting_bleu_scores/mcr6arx5qr.ris`); 2 hold neither. 43 folders hold more than one `.ris` (which wins is open, DESIGN.md §6). Order: `*.ris`, then `*.bib`, then `paper.md` YAML front matter. Front matter: `title:` in all 306, `author:` in 141, year in 0. No database needed; testable on the real folder.
 
-- [ ] ACSRCH-00003
+- [x] ACSRCH-00003
 	- Type: Task
-	- Status: In Progress
+	- Status: Done
 	- StartDate: 2026-12-08
+	- EndDate: 2026-12-09
 	- UserStory: As the researcher, I would like each `paper.md` split into passages that keep formulas and tables whole and skip the References section, so search returns readable, complete passages.
 	- Notes: Rules from DESIGN.md §5 (read, not re-run on 2026-12-08): split at headings, ~1,500 chars, one-paragraph overlap, title + section prefixed; `$$` blocks never split and kept with the paragraph before; long paragraphs split at sentence ends, never inside `$…$`; tables split between rows with the header repeated; References skipped from its heading to the next heading of the same or higher level. DESIGN.md counts: 1,866 `$$` blocks, 428 prose paragraphs and 298 tables over 1,500 chars, 289 of 300 papers with a References heading. `paper.md` starts with YAML front matter (observed 2026-12-08), which must not become a passage. No database needed.
 

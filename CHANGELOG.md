@@ -8,6 +8,8 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - Each `paper.md` splits into passages of about 1,500 characters under its section heading. `$$` formulas and table rows are never cut; long tables repeat their header; References sections, figure OCR text, images and styling HTML (`<br>`, `<sup>`, `<mark>`…) are left out. Unclosed fences, formulas, comments and front matter, and fences or comments that swallow a heading, come back as warnings with the line number. Citation titles use the same HTML cleaner. Not yet used by a command. ACSRCH-00003
