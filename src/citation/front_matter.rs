@@ -38,6 +38,23 @@ fn front_matter_lines(text: &str) -> Result<Vec<&str>, SourceError> {
     Err(SourceError("front matter is not closed by ---".into()))
 }
 
+/// The text after the closing `---` line. Missing or unclosed front matter is
+/// not front matter, so the whole text is body.
+pub fn body_after_front_matter(text: &str) -> &str {
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|line| line.trim_end() == FENCE) else {
+        return text;
+    };
+    let mut body_start: usize = first.len();
+    for line in lines {
+        body_start += line.len();
+        if line.trim_end() == FENCE {
+            return &text[body_start..];
+        }
+    }
+    text
+}
+
 /// Value of a top-level `key:` line, or `None` when the key is absent.
 fn key_value(lines: &[&str], key: &str) -> Result<Option<String>, SourceError> {
     let prefix: String = format!("{key}:");
@@ -92,6 +109,35 @@ mod tests {
 
     fn document(front_matter_lines: &str) -> String {
         format!("---\n{front_matter_lines}---\n\nBody text.\n")
+    }
+
+    #[test]
+    fn body_starts_after_closing_fence() {
+        let text = "---\ntitle: \"T\"\n---\nBody 4417.\n\nMore.\n";
+        assert_eq!(body_after_front_matter(text), "Body 4417.\n\nMore.\n");
+    }
+
+    #[test]
+    fn body_handles_crlf_fences() {
+        let text = "---\r\ntitle: T\r\n---\r\nBody 4417.\r\n";
+        assert_eq!(body_after_front_matter(text), "Body 4417.\r\n");
+    }
+
+    #[test]
+    fn body_of_unclosed_front_matter_is_whole_text() {
+        let text = "---\ntitle: \"No end\"\nBody text.\n";
+        assert_eq!(body_after_front_matter(text), text);
+    }
+
+    #[test]
+    fn body_without_front_matter_is_whole_text() {
+        let text = "# Heading\n\n---\nnot front matter\n---\n";
+        assert_eq!(body_after_front_matter(text), text);
+    }
+
+    #[test]
+    fn body_of_closed_front_matter_without_body_is_empty() {
+        assert_eq!(body_after_front_matter("---\ntitle: T\n---"), "");
     }
 
     #[test]
