@@ -37,10 +37,11 @@ commits on main.
 	- UserStory: As the researcher, I would like each `paper.md` split into passages that keep formulas and tables whole and skip the References section, so search returns readable, complete passages.
 	- Notes: Rules from DESIGN.md §5 (read, not re-run on 2026-12-08): split at headings, ~1,500 chars, one-paragraph overlap, title + section prefixed; `$$` blocks never split and kept with the paragraph before; long paragraphs split at sentence ends, never inside `$…$`; tables split between rows with the header repeated; References skipped from its heading to the next heading of the same or higher level. DESIGN.md counts: 1,866 `$$` blocks, 428 prose paragraphs and 298 tables over 1,500 chars, 289 of 300 papers with a References heading. `paper.md` starts with YAML front matter (observed 2026-12-08), which must not become a passage. No database needed.
 
-- [ ] ACSRCH-00004
+- [x] ACSRCH-00004
 	- Type: Task
-	- Status: In Progress
+	- Status: Done
 	- StartDate: 2026-12-08
+	- EndDate: 2026-12-09
 	- UserStory: As the researcher, I would like passages and questions turned into vectors by the local Ollama model, so search can match by meaning.
 	- Notes: On 2026-12-08 `ollama list` shows `qwen3-embedding:8b` (4.7 GB). DESIGN.md §5: Ollama `/api/embed`, 4096 dims; queries get the prefix `Instruct: …\nQuery:`, passages get none. Default URL `http://localhost:11434` (agreed 2026-12-08). Clear error if Ollama is down or the model is missing.
 
@@ -98,7 +99,7 @@ commits on main.
 	- Status: Backlog
 	- StartDate: 2026-12-09
 	- UserStory: As the researcher, I would like to set the SurrealDB address in one place for both the CLI and the start script, so I can change the port without a rebuild.
-	- Notes: On 2026-12-09 the address is set twice: `ENDPOINT = "ws://127.0.0.1:8420"` in `src/db/mod.rs` and `BIND_ADDRESS="127.0.0.1:8420"` in `scripts/start-db.sh`. Changing one without the other makes the CLI report the server as down. `.env` is already read by both. Related: ACSRCH-00001.
+	- Notes: On 2026-12-09 the address is set twice: `ENDPOINT = "ws://127.0.0.1:8420"` in `src/db/mod.rs` and `BIND_ADDRESS="127.0.0.1:8420"` in `scripts/start-db.sh`. Changing one without the other makes the CLI report the server as down. `.env` is already read by both. Include the Ollama address: since ACSRCH-00004 it is the constant `ENDPOINT = "http://127.0.0.1:11434"` in `src/embed/mod.rs` (user, 2026-12-09: "Let's make the ollama address configurable, we can wait until that 00012 ticket though"). Related: ACSRCH-00001, ACSRCH-00004.
 
 - [ ] ACSRCH-00013
 	- Type: Bug
