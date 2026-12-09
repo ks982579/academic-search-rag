@@ -31,7 +31,7 @@ commits on main.
 
 - [ ] ACSRCH-00003
 	- Type: Task
-	- Status: Backlog
+	- Status: In Progress
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like each `paper.md` split into passages that keep formulas and tables whole and skip the References section, so search returns readable, complete passages.
 	- Notes: Rules from DESIGN.md §5 (read, not re-run on 2026-12-08): split at headings, ~1,500 chars, one-paragraph overlap, title + section prefixed; `$$` blocks never split and kept with the paragraph before; long paragraphs split at sentence ends, never inside `$…$`; tables split between rows with the header repeated; References skipped from its heading to the next heading of the same or higher level. DESIGN.md counts: 1,866 `$$` blocks, 428 prose paragraphs and 298 tables over 1,500 chars, 289 of 300 papers with a References heading. `paper.md` starts with YAML front matter (observed 2026-12-08), which must not become a passage. No database needed.
