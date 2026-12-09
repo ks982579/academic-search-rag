@@ -114,3 +114,10 @@ commits on main.
 	- StartDate: 2026-12-09
 	- UserStory: As the researcher, I would like dollar amounts treated as text, not math, so long passages still split at sentence ends and styling HTML between amounts is removed.
 	- Notes: `math_mask` (`src/spans.rs:9`) pairs any two `$` in a paragraph as inline math. Inside it, sentence ends are not split points and `strip_styling_html` keeps tags. Known limit in `docs/ARCHITECTURE.md`. On 2026-12-09, 17 `paper.md` files have a line with two `$<digit>` amounts; most in `chain-of-thought_prompting_elicits__language_models/paper.md` (11 lines, e.g. line 541 `125% of $40.00 … = $50.00`). Affected passage count not measured. Related: ACSRCH-00003.
+
+- [ ] ACSRCH-00015
+	- Type: Story
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like `drop --collection <name>` to delete a collection after I confirm, so I can retire the thesis collection once its papers move into the main library.
+	- Notes: On 2026-12-09 the CLI has only `init` (`src/cli.rs`, `Command::Init`); no command removes a collection. Today it takes `REMOVE DATABASE` by hand in `surreal sql`. One collection is one SurrealDB database in namespace `academia_search` (DESIGN.md §5), so a drop removes that database only. It must ask for confirmation (type the name, or a `--yes` flag for scripts) and fail clearly if the collection does not exist. Read-only on the library: dropping never touches paper folders. Disk: about 1.7 GB per 18,000 passages (measured 2026-12-09 on a scratch server). User plan: after the thesis, move the thesis papers into the main library's collection, which re-embeds them under their new paths, then drop `thesis`. Related: ACSRCH-00001, ACSRCH-00005.
