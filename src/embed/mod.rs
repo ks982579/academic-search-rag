@@ -19,6 +19,8 @@ pub const BATCH_SIZE: usize = 16;
 pub const CONTEXT_TOKENS: u32 = 8192;
 /// A cold model load takes about 10 s.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+// Used by search (ACSRCH-00006).
+#[allow(dead_code)]
 pub const QUERY_TASK: &str = "Given a researcher's question about academic papers, retrieve passages that answer the question";
 
 pub struct Embedder {
@@ -51,6 +53,8 @@ impl Embedder {
         Ok(vectors)
     }
 
+    // Used by search (ACSRCH-00006).
+    #[allow(dead_code)]
     pub async fn embed_query(&self, question: &str) -> Result<Vec<f32>, AppError> {
         let prefixed: String = format!("Instruct: {QUERY_TASK}\nQuery:{question}");
         let mut vectors: Vec<Vec<f32>> = self.embed_passages(&[prefixed]).await?;

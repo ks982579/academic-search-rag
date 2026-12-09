@@ -17,6 +17,8 @@ pub const COMMENT_CLOSE: &str = "-->";
 pub struct Cleaned {
     pub text: String,
     /// Byte offset (in the input) of the first `<!--` that never closes. Its text is kept.
+    // Read by tests only; the chunker reports the warning itself.
+    #[allow(dead_code)]
     pub unclosed_comment_at: Option<usize>,
 }
 

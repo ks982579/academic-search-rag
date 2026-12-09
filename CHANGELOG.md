@@ -8,6 +8,14 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- `index <library> --collection <name>` stores every paper folder's passages with their vectors: direct child folders holding a `paper.md`; dot folders skipped; the library is only read. Later runs re-embed only papers whose `paper.md`, title, authors or year changed, and remove papers whose folder or `paper.md` is gone. Each paper is written in one transaction, so a failed write keeps its old version. A paper that cannot be read or embedded prints `<folder>: <reason>`, keeps its old version, and the run ends with exit 1; Ollama or SurrealDB down stops the run. Markdown and citation warnings print for each paper processed. Refuses an un-`init`ed collection, a library with no paper folders, and a library path other than the one the collection holds. ACSRCH-00005
+
+### Changed
+
+- Failed SurrealDB scripts name the real cause, not "not executed due to a failed transaction". ACSRCH-00005
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

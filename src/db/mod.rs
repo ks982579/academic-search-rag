@@ -1,7 +1,11 @@
 //! The only module that imports `surrealdb`. Speaks `AppError` and plain strings.
 
+mod papers;
+mod root_cause;
 #[cfg(test)]
 pub mod test_server;
+
+pub use papers::{PaperRecord, PassageRecord, StoredPaper};
 
 use std::time::Duration;
 
@@ -13,6 +17,8 @@ use surrealdb::types::NotAllowedError;
 use crate::config::{CredentialSource, Credentials};
 use crate::error::AppError;
 
+use root_cause::fail_on_root_cause;
+
 /// Matches the bind address in `scripts/start-db.sh`.
 pub const ENDPOINT: &str = "ws://127.0.0.1:8420";
 
@@ -21,9 +27,14 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Database {
     client: Surreal<Any>,
+    endpoint: String,
 }
 
 impl Database {
+    fn translator(&self) -> impl Fn(surrealdb::Error) -> AppError + '_ {
+        |error| translate_query_error(error, &self.endpoint)
+    }
+
     pub async fn connect(
         endpoint: &str,
         credentials: &Credentials,
@@ -54,18 +65,17 @@ impl Database {
             password: credentials.password.clone(),
         };
         client.signin(root).await.map_err(translate)?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            endpoint: endpoint.to_string(),
+        })
     }
 
     /// Runs a multi-statement script; any failed statement is an error.
     pub async fn run_script(&self, script: &str) -> Result<(), AppError> {
-        // Without `check()` a failed statement is silently ignored.
-        let response = self
-            .client
-            .query(script)
-            .await
-            .map_err(translate_query_error)?;
-        response.check().map_err(translate_query_error)?;
+        // Without a check a failed statement is silently ignored.
+        let response = self.client.query(script).await.map_err(self.translator())?;
+        fail_on_root_cause(response).map_err(self.translator())?;
         Ok(())
     }
 
@@ -75,7 +85,10 @@ impl Database {
         let client: Surreal<Any> = any::connect("mem://")
             .await
             .expect("open in-memory database");
-        Self { client }
+        Self {
+            client,
+            endpoint: "mem://".to_string(),
+        }
     }
 
     /// Debug text of the last statement's result, for assertions.
@@ -85,13 +98,12 @@ impl Database {
             .client
             .query(script)
             .await
-            .map_err(translate_query_error)?
+            .map_err(self.translator())?
             .check()
-            .map_err(translate_query_error)?;
+            .map_err(self.translator())?;
         let last_statement: usize = response.num_statements() - 1;
-        let value: surrealdb::types::Value = response
-            .take(last_statement)
-            .map_err(translate_query_error)?;
+        let value: surrealdb::types::Value =
+            response.take(last_statement).map_err(self.translator())?;
         Ok(format!("{value:?}"))
     }
 }
@@ -110,11 +122,17 @@ fn translate_connect_error(
             credential_source: credential_source.clone(),
         }
     } else {
-        translate_query_error(error.clone())
+        translate_query_error(error.clone(), endpoint)
     }
 }
 
-fn translate_query_error(error: surrealdb::Error) -> AppError {
+/// A lost connection mid-run reads like an unreachable server, not a failed query.
+fn translate_query_error(error: surrealdb::Error, endpoint: &str) -> AppError {
+    if error.is_connection() {
+        return AppError::DatabaseUnreachable {
+            endpoint: endpoint.to_string(),
+        };
+    }
     AppError::DatabaseQuery {
         message: error.message().to_string(),
     }

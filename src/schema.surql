@@ -11,6 +11,7 @@ DEFINE FIELD IF NOT EXISTS year ON paper TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS paper_folder ON paper FIELDS folder UNIQUE;
 DEFINE TABLE IF NOT EXISTS passage SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS paper ON passage TYPE record<paper>;
+DEFINE INDEX IF NOT EXISTS passage_paper ON passage FIELDS paper;
 DEFINE FIELD IF NOT EXISTS section ON passage TYPE string;
 DEFINE FIELD IF NOT EXISTS text ON passage TYPE string;
 DEFINE FIELD IF NOT EXISTS position ON passage TYPE int;

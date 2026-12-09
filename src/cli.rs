@@ -1,10 +1,18 @@
 //! Command-line parsing. The only module that imports `clap`.
 
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Init { collection: String },
+    Init {
+        collection: String,
+    },
+    Index {
+        library: PathBuf,
+        collection: String,
+    },
 }
 
 /// Exits with clap's usage message (code 2) on bad arguments.
@@ -16,6 +24,13 @@ impl From<Cli> for Command {
     fn from(cli: Cli) -> Self {
         match cli.command {
             CliCommand::Init { collection } => Command::Init { collection },
+            CliCommand::Index {
+                library,
+                collection,
+            } => Command::Index {
+                library,
+                collection,
+            },
         }
     }
 }
@@ -34,6 +49,13 @@ enum CliCommand {
         #[arg(long)]
         collection: String,
     },
+    /// Store every paper folder's passages; re-embed only changed papers.
+    Index {
+        /// Folder whose direct children are paper folders holding a paper.md.
+        library: PathBuf,
+        #[arg(long)]
+        collection: String,
+    },
 }
 
 #[cfg(test)]
@@ -49,6 +71,24 @@ mod tests {
                 collection: "thesis".into()
             }
         );
+    }
+
+    #[test]
+    fn index_takes_library_then_collection() {
+        let command = command_from(["academia_search", "index", "/lib", "--collection", "thesis"]);
+        assert_eq!(
+            command.unwrap(),
+            Command::Index {
+                library: "/lib".into(),
+                collection: "thesis".into()
+            }
+        );
+    }
+
+    #[test]
+    fn index_without_library_or_collection_is_a_usage_error() {
+        assert!(command_from(["academia_search", "index", "/lib"]).is_err());
+        assert!(command_from(["academia_search", "index", "--collection", "t"]).is_err());
     }
 
     #[test]
