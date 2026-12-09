@@ -4,8 +4,10 @@
 //! line, and `#` inside a fence is not a heading. Markdown crates get both wrong.
 //! Styling HTML is removed from paragraphs, table rows and headings only.
 
-use super::html::strip_styling_html;
 use super::{Block, MarkdownWarning, PREFACE_LEVEL, PREFACE_NAME, Section, WarningKind};
+use crate::styling_html::strip_styling_html;
+
+use super::comments::remove_comments;
 
 const FENCE_MARKER: &str = "```";
 const FORMULA_DELIMITER: &str = "$$";
@@ -21,10 +23,13 @@ const LINE_SEPARATOR: &str = "\n";
 
 /// One source line with its 1-based number in the whole file. Noise removal drops
 /// lines, so the number cannot be the index.
-#[derive(Clone, Copy)]
-struct Line<'a> {
-    number: usize,
-    text: &'a str,
+#[derive(Clone)]
+pub(super) struct Line {
+    pub(super) number: usize,
+    pub(super) text: String,
+    /// Text left over from an image line: always paragraph text, never a heading,
+    /// table row, fence or formula, whatever it starts with.
+    pub(super) is_caption: bool,
 }
 
 /// Sections in document order. A preface with no blocks is omitted; a heading
@@ -33,6 +38,8 @@ struct Line<'a> {
 pub fn parse_sections(body: &str, first_line: usize) -> (Vec<Section>, Vec<MarkdownWarning>) {
     let (lines, mut warnings): (Vec<Line>, Vec<MarkdownWarning>) =
         without_noise_lines(body, first_line);
+    let (lines, comment_warnings): (Vec<Line>, Vec<MarkdownWarning>) = remove_comments(lines);
+    warnings.extend(comment_warnings);
     let mut scanner = Scanner::new();
     let mut index: usize = 0;
     while index < lines.len() {
@@ -49,20 +56,21 @@ fn warning(line: usize, kind: WarningKind) -> MarkdownWarning {
 
 /// Lines minus picture-text spans and images. A picture start with no end of its own
 /// drops only its line, so a stray marker cannot eat the rest of the paper.
-fn without_noise_lines(body: &str, first_line: usize) -> (Vec<Line<'_>>, Vec<MarkdownWarning>) {
+fn without_noise_lines(body: &str, first_line: usize) -> (Vec<Line>, Vec<MarkdownWarning>) {
     let lines: Vec<Line> = body
         .lines()
         .enumerate()
         .map(|(offset, text)| Line {
             number: first_line + offset,
-            text,
+            text: text.to_string(),
+            is_caption: false,
         })
         .collect();
     let mut kept: Vec<Line> = Vec::new();
     let mut warnings: Vec<MarkdownWarning> = Vec::new();
     let mut index: usize = 0;
     while index < lines.len() {
-        let line: Line = lines[index];
+        let line: &Line = &lines[index];
         if line.text.trim_start().starts_with(PICTURE_START) {
             index = match picture_text_end(&lines, index) {
                 Some(end) => end,
@@ -76,13 +84,14 @@ fn without_noise_lines(body: &str, first_line: usize) -> (Vec<Line<'_>>, Vec<Mar
         if line.text.contains(PICTURE_END) {
             warnings.push(warning(line.number, WarningKind::StrayPictureTextEnd));
         }
-        match image_remainder(line.text) {
+        match image_remainder(&line.text) {
             Some("") => {}
             Some(caption) => kept.push(Line {
                 number: line.number,
-                text: caption,
+                text: caption.to_string(),
+                is_caption: true,
             }),
-            None => kept.push(line),
+            None => kept.push(line.clone()),
         }
         index += 1;
     }
@@ -135,13 +144,13 @@ fn parse_heading(line: &str) -> Option<(usize, &str)> {
     is_heading.then_some((level, rest))
 }
 
-fn is_heading(line: Line) -> bool {
-    parse_heading(line.text).is_some()
+fn is_heading(line: &Line) -> bool {
+    parse_heading(&line.text).is_some()
 }
 
 /// Exclusive end of the block starting at `start` and whether it was closed. A
 /// fence closes at the next fence line anywhere ahead (code may hold `#` lines).
-fn fence_end(lines: &[Line], start: usize) -> (usize, bool) {
+pub(super) fn fence_end(lines: &[Line], start: usize) -> (usize, bool) {
     let closing: Option<usize> = lines[start + 1..]
         .iter()
         .position(|line| line.text.trim().starts_with(FENCE_MARKER));
@@ -158,7 +167,7 @@ fn formula_end(lines: &[Line], start: usize) -> (usize, bool) {
         if line.text.trim() == FORMULA_DELIMITER {
             return (index + 1, true);
         }
-        if is_heading(*line) {
+        if is_heading(line) {
             return (end_without_trailing_blanks(lines, start, index), false);
         }
     }
@@ -172,7 +181,7 @@ fn formula_end(lines: &[Line], start: usize) -> (usize, bool) {
 fn unclosed_end(lines: &[Line], start: usize) -> usize {
     let heading: Option<usize> = lines[start + 1..]
         .iter()
-        .position(|line| is_heading(*line))
+        .position(is_heading)
         .map(|offset| start + 1 + offset);
     end_without_trailing_blanks(lines, start, heading.unwrap_or(lines.len()))
 }
@@ -198,8 +207,7 @@ fn join_lines(lines: &[Line]) -> String {
 struct Scanner {
     sections: Vec<Section>,
     current: Section,
-    /// Paragraph lines with their file line numbers, for comment warnings.
-    paragraph_lines: Vec<(usize, String)>,
+    paragraph_lines: Vec<String>,
     table_lines: Vec<String>,
     warnings: Vec<MarkdownWarning>,
 }
@@ -221,10 +229,18 @@ impl Scanner {
 
     /// Handles the line at `index`; returns the index of the next unread line.
     fn consume(&mut self, lines: &[Line], index: usize) -> usize {
-        let line: Line = lines[index];
+        let line: &Line = &lines[index];
+        if line.is_caption {
+            self.push_paragraph_line(&line.text);
+            return index + 1;
+        }
         let trimmed: &str = line.text.trim();
         if trimmed.starts_with(FENCE_MARKER) {
             let (end, closed) = fence_end(lines, index);
+            if closed && lines[index + 1..end - 1].iter().any(is_heading) {
+                self.warnings
+                    .push(warning(line.number, WarningKind::FenceSpansHeading));
+            }
             self.push_delimited(
                 lines,
                 index,
@@ -247,20 +263,27 @@ impl Scanner {
             );
             return end;
         }
-        if let Some((level, raw_name)) = parse_heading(line.text) {
-            self.start_section(level, raw_name, line.number);
-        } else if trimmed.is_empty() {
+        if let Some((level, raw_name)) = parse_heading(&line.text) {
+            self.start_section(level, raw_name);
+            return index + 1;
+        }
+        let text: &str = &line.text;
+        let trimmed: &str = text.trim();
+        if trimmed.is_empty() {
             self.flush_open_blocks();
         } else if trimmed.starts_with(TABLE_ROW_START) {
             self.flush_paragraph();
-            let row: String = self.clean_one_line(trimmed, line.number);
+            let row: String = self.clean_one_line(trimmed);
             self.table_lines.push(row);
         } else {
-            self.flush_table();
-            self.paragraph_lines
-                .push((line.number, line.text.trim_end().to_string()));
+            self.push_paragraph_line(text);
         }
         index + 1
+    }
+
+    fn push_paragraph_line(&mut self, text: &str) {
+        self.flush_table();
+        self.paragraph_lines.push(text.trim_end().to_string());
     }
 
     fn push_delimited(
@@ -284,19 +307,15 @@ impl Scanner {
         self.current.blocks.push(block);
     }
 
-    /// Cleans one line of text (table row or heading); an unclosed `<!--` warns.
-    fn clean_one_line(&mut self, text: &str, line_number: usize) -> String {
-        let cleaned = strip_styling_html(text);
-        if cleaned.unclosed_comment_at.is_some() {
-            self.warnings
-                .push(warning(line_number, WarningKind::UnclosedComment));
-        }
-        cleaned.text
+    /// Cleans styling HTML from one line (table row or heading). Comments are gone
+    /// already (`comments::remove_comments`), so no warning is needed here.
+    fn clean_one_line(&self, text: &str) -> String {
+        strip_styling_html(text).text
     }
 
-    fn start_section(&mut self, level: usize, raw_name: &str, line_number: usize) {
+    fn start_section(&mut self, level: usize, raw_name: &str) {
         self.flush_open_blocks();
-        let cleaned: String = self.clean_one_line(raw_name, line_number);
+        let cleaned: String = self.clean_one_line(raw_name);
         let name: String = cleaned.trim_matches(HEADING_WRAPPERS).to_string();
         let finished: Section = std::mem::replace(
             &mut self.current,
@@ -320,24 +339,10 @@ impl Scanner {
         if self.paragraph_lines.is_empty() {
             return;
         }
-        let numbers: Vec<usize> = self
-            .paragraph_lines
-            .iter()
-            .map(|(number, _)| *number)
-            .collect();
-        let raw: String = self
-            .paragraph_lines
-            .drain(..)
-            .map(|(_, text)| text)
-            .collect::<Vec<String>>()
-            .join(LINE_SEPARATOR);
-        let cleaned = strip_styling_html(&raw);
-        if let Some(at) = cleaned.unclosed_comment_at {
-            let line_index: usize = raw[..at].matches(LINE_SEPARATOR).count();
-            self.warnings
-                .push(warning(numbers[line_index], WarningKind::UnclosedComment));
-        }
-        let text: &str = cleaned.text.trim();
+        let raw: String = self.paragraph_lines.join(LINE_SEPARATOR);
+        self.paragraph_lines.clear();
+        let cleaned: String = strip_styling_html(&raw).text;
+        let text: &str = cleaned.trim();
         if !text.is_empty() {
             self.current.blocks.push(Block::Paragraph(text.to_string()));
         }
@@ -794,5 +799,148 @@ mod tests {
     fn paragraph_that_is_only_markup_is_dropped() {
         let sections = parse("<br>\n\nNext 9.\n");
         assert_eq!(sections[0].blocks, [paragraph("Next 9.")]);
+    }
+
+    #[test]
+    fn comment_across_blank_line_is_removed_whole() {
+        let text = "Before <!-- start\n\nhidden 5\n\nend -->after.\n\nNext 9.\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(
+            parse(text)[0].blocks,
+            [paragraph("Before after."), paragraph("Next 9.")]
+        );
+    }
+
+    #[test]
+    fn lines_after_a_multi_line_comment_keep_their_numbers() {
+        let text = "A <!-- open\n\nhidden\n-->\n\n```\ncode\n";
+        assert_eq!(parse_warnings(text), [(6, WarningKind::UnclosedFence)]);
+    }
+
+    #[test]
+    fn comment_opener_in_fence_or_inline_code_is_protected() {
+        let text = "```\n<!-- not closed\n```\n\nUse `<!-- ` here 5.\n\nNext 6.\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(
+            parse(text)[0].blocks,
+            [
+                Block::Fence("```\n<!-- not closed\n```".into()),
+                paragraph("Use `<!-- ` here 5."),
+                paragraph("Next 6."),
+            ]
+        );
+    }
+
+    #[test]
+    fn caption_starting_like_markup_stays_paragraph_text() {
+        for caption in [
+            "# Not a heading",
+            "| a | b |",
+            "$$",
+            "```",
+            "![](b.png) # twice",
+        ] {
+            let text = format!("![](a.png) {caption}\nnext line 5\n");
+            let sections = parse(&text);
+            assert_eq!(sections.len(), 1, "{caption}");
+            assert_eq!(sections[0].name, "");
+            assert_eq!(
+                sections[0].blocks,
+                [paragraph(&format!("{caption}\nnext line 5"))],
+                "{caption}"
+            );
+            assert_eq!(parse_warnings(&text), [], "{caption}");
+        }
+    }
+
+    #[test]
+    fn closed_fence_holding_a_heading_line_warns_at_its_opening() {
+        let text = "Text 1.\n\n```\n# comment 2\ncode\n```\n";
+        assert_eq!(parse_warnings(text), [(3, WarningKind::FenceSpansHeading)]);
+        assert_eq!(
+            parse(text)[0].blocks,
+            [
+                paragraph("Text 1."),
+                Block::Fence("```\n# comment 2\ncode\n```".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn stray_fence_pairing_with_a_real_one_is_reported_where_it_is() {
+        let text = "```\ntext 1\n\n# Head\n\n```\ncode 2\n```\n";
+        assert_eq!(parse_warnings(text)[0], (1, WarningKind::FenceSpansHeading));
+    }
+
+    #[test]
+    fn fence_without_heading_line_does_not_warn() {
+        assert_eq!(parse_warnings("```\ncode #1\n#nospace\n```\n"), []);
+    }
+
+    #[test]
+    fn comment_across_table_rows_is_removed_whole() {
+        let text = "| a <!--x | b |\n| c | d --> |\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(parse(text)[0].blocks, [Block::Table(vec!["| a  |".into()])]);
+    }
+
+    #[test]
+    fn nested_comments_are_removed_whole() {
+        let sections = parse("a <!-- x <!-- y --> z --> b\n");
+        assert_eq!(sections[0].blocks, [paragraph("a  b")]);
+        assert_eq!(parse_warnings("a <!-- x <!-- y --> z --> b\n"), []);
+    }
+
+    #[test]
+    fn comment_over_blank_line_and_heading_is_removed_whole() {
+        let text = "Before <!--\n\n## Hidden heading\n\nmore\n-->after.\n\n## Real\n\nBody 3.\n";
+        let sections = parse(text);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].blocks, [paragraph("Before after.")]);
+        assert_eq!(sections[1].name, "Real");
+        assert_eq!(parse_warnings(text), []);
+    }
+
+    #[test]
+    fn unclosed_outer_comment_keeps_text_but_loses_inner_pair() {
+        let text = "Text 1.\n\nOuter <!-- open\nmid <!-- inner --> tail 4\n\nNext 5.\n";
+        assert_eq!(parse_warnings(text), [(3, WarningKind::UnclosedComment)]);
+        assert_eq!(
+            parse(text)[0].blocks,
+            [
+                paragraph("Text 1."),
+                paragraph("Outer <!-- open\nmid  tail 4"),
+                paragraph("Next 5."),
+            ]
+        );
+    }
+
+    #[test]
+    fn stray_comment_close_is_kept_without_warning() {
+        let text = "Value a --> b 6.\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(parse(text)[0].blocks, [paragraph("Value a --> b 6.")]);
+    }
+
+    #[test]
+    fn warnings_after_a_removed_multi_line_comment_keep_file_lines() {
+        let text = "<!-- a\nb -->\nText <!-- open\n";
+        assert_eq!(parse_warnings(text), [(3, WarningKind::UnclosedComment)]);
+    }
+
+    #[test]
+    fn comment_markers_in_fences_are_ignored() {
+        let text = "```\n<!-- x\n-->\n```\n\nText <!-- open 7\n";
+        assert_eq!(parse_warnings(text), [(6, WarningKind::UnclosedComment)]);
+        assert_eq!(
+            parse(text)[0].blocks[0],
+            Block::Fence("```\n<!-- x\n-->\n```".into())
+        );
+    }
+
+    #[test]
+    fn line_that_is_only_a_comment_does_not_split_the_paragraph() {
+        let sections = parse("One 1.\n<!-- note -->\nTwo 2.\n");
+        assert_eq!(sections[0].blocks, [paragraph("One 1.\nTwo 2.")]);
     }
 }

@@ -11,6 +11,12 @@ mod db;
 mod error;
 mod init;
 mod schema;
+// Used from ACSRCH-00005 (index) through citation and chunk; remove then.
+#[allow(dead_code)]
+mod spans;
+// Used from ACSRCH-00005 (index) through citation and chunk; remove then.
+#[allow(dead_code)]
+mod styling_html;
 
 use std::process::ExitCode;
 

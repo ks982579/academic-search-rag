@@ -3,6 +3,8 @@
 //! Each source format has a pure parser: text in, `CitationFields` out.
 //! `folder::read_citation` lists a paper folder's files and merges them per field.
 
+use crate::styling_html::strip_styling_html;
+
 pub mod bibtex;
 pub mod folder;
 pub mod front_matter;
@@ -23,52 +25,14 @@ pub struct CitationFields {
 #[error("{0}")]
 pub struct SourceError(pub String);
 
-/// Joins wrapped lines, collapses whitespace and drops the markup tags that
-/// publishers leave in titles (`<scp>`, `<i>`, `<b>`, `<sup>`, `<sub>`, `<em>`).
+/// Joins wrapped lines, collapses whitespace and drops the styling markup that
+/// publishers leave in titles (`<scp>`, `<i>`, `<b>`, `<sup>`...; see `styling_html`).
 pub fn clean_title(raw: &str) -> String {
-    let without_tags: String = remove_html_tags(raw);
-    without_tags
+    strip_styling_html(raw)
+        .text
         .split_whitespace()
         .collect::<Vec<&str>>()
         .join(" ")
-}
-
-/// Only known tags count, so math like `$a<b$` and URLs in `<...>` survive.
-fn remove_html_tags(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    let mut rest: &str = text;
-    while let Some(tag_start) = rest.find('<') {
-        kept.push_str(&rest[..tag_start]);
-        let after_bracket: &str = &rest[tag_start + 1..];
-        match html_tag_length(after_bracket) {
-            Some(length) => rest = &after_bracket[length..],
-            None => {
-                kept.push('<');
-                rest = after_bracket;
-            }
-        }
-    }
-    kept.push_str(rest);
-    kept
-}
-
-const KNOWN_TAGS: [&str; 6] = ["scp", "i", "b", "sup", "sub", "em"];
-
-/// Length of the tag body after `<` up to and including `>`, if it is a known tag.
-fn html_tag_length(after_bracket: &str) -> Option<usize> {
-    let close_at: usize = after_bracket.find(['>', '<'])?;
-    if !after_bracket[close_at..].starts_with('>') {
-        return None;
-    }
-    let inside: &str = &after_bracket[..close_at];
-    let tag_name: String = inside
-        .trim_start_matches('/')
-        .split_whitespace()
-        .next()?
-        .to_ascii_lowercase();
-    KNOWN_TAGS
-        .contains(&tag_name.as_str())
-        .then_some(close_at + 1)
 }
 
 #[cfg(test)]
@@ -118,5 +82,25 @@ mod tests {
             clean_title("<SCP>A</SCP> <b>b</b> x<sup>2</sup> y<sub>i</sub> <em>e</em>"),
             "A b x2 yi e"
         );
+    }
+
+    #[test]
+    fn clean_title_keeps_prose_that_only_looks_like_a_tag() {
+        assert_eq!(clean_title("If a <b then c > d"), "If a <b then c > d");
+    }
+
+    #[test]
+    fn clean_title_shares_the_body_tag_list() {
+        assert_eq!(
+            clean_title("A <mark>new</mark> idea<br>again"),
+            "A new idea again"
+        );
+    }
+
+    #[test]
+    fn clean_title_handles_comments_like_the_body() {
+        assert_eq!(clean_title("A <!-- x <!-- y --> z --> title"), "A title");
+        assert_eq!(clean_title("A --> title"), "A --> title");
+        assert_eq!(clean_title("A <!-- open <i>t</i>"), "A <!-- open t");
     }
 }

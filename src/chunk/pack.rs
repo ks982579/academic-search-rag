@@ -89,7 +89,7 @@ fn table_units(rows: &[String]) -> Vec<Unit> {
     } else {
         let header: String = rows[..header_rows].join(LINE_SEPARATOR);
         let reserved: usize = if has_header {
-            char_count(&header) + 1
+            char_count(&header) + char_count(LINE_SEPARATOR)
         } else {
             0
         };

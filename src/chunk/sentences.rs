@@ -3,7 +3,7 @@
 //! Hand-written: a segmentation crate splits after `Dr. ` and needs the same `$`
 //! masking. Under-splitting is safe; the packer only needs some boundaries.
 
-use super::spans::math_mask;
+use crate::spans::math_mask;
 
 const SENTENCE_END_MARKS: [char; 3] = ['.', '?', '!'];
 /// Chars a sentence may start with besides an uppercase letter or digit.
@@ -69,20 +69,18 @@ fn ends_with_abbreviation(text_up_to_period: &str) -> bool {
     ABBREVIATIONS.contains(&last_word.to_lowercase().as_str())
 }
 
-/// `12.` alone at the start of a line is a numbered-list marker. `In 2020.` mid-line
-/// is a year that may end a sentence.
+/// `12.` alone at the start of a line (indented or not) is a numbered-list marker.
+/// `In 2020.` mid-line is a year that may end a sentence.
 fn ends_with_list_marker(text_up_to_period: &str) -> bool {
-    let (word, starts_line): (&str, bool) = match text_up_to_period.rfind(char::is_whitespace) {
-        Some(space) => {
+    let word_start: usize = text_up_to_period
+        .rfind(char::is_whitespace)
+        .map_or(0, |space| {
             let space_char: char = text_up_to_period[space..].chars().next().unwrap_or(' ');
-            (
-                &text_up_to_period[space + space_char.len_utf8()..],
-                space_char == '\n',
-            )
-        }
-        None => (text_up_to_period, true),
-    };
-    let number: &str = word.trim_end_matches('.');
+            space + space_char.len_utf8()
+        });
+    let before_word: &str = text_up_to_period[..word_start].trim_end_matches([' ', '\t']);
+    let starts_line: bool = before_word.is_empty() || before_word.ends_with('\n');
+    let number: &str = text_up_to_period[word_start..].trim_end_matches('.');
     starts_line && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
 }
 
@@ -177,6 +175,15 @@ mod tests {
         assert_eq!(
             split_trimmed("3. First item 1. Second 2."),
             ["3. First item 1.", "Second 2."]
+        );
+    }
+
+    #[test]
+    fn indented_list_number_is_not_a_boundary() {
+        let text = "Intro 1.\n  48. Item 2. Next 3.\n\t49. Two 4.";
+        assert_eq!(
+            split_trimmed(text),
+            ["Intro 1.", "48. Item 2.", "Next 3.", "49. Two 4."]
         );
     }
 }

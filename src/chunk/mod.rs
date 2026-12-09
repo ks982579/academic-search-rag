@@ -7,11 +7,10 @@
 //! back as warnings; the caller decides how to show them.
 
 mod blocks;
-mod html;
+mod comments;
 mod pack;
 mod references;
 mod sentences;
-mod spans;
 
 use crate::citation::front_matter::split_front_matter;
 
@@ -30,7 +29,8 @@ pub struct Section {
     pub blocks: Vec<Block>,
 }
 
-/// One unit of a section. Text is kept verbatim, lines joined with `\n`.
+/// One unit of a section. Text is as in the file, lines joined with `\n`, except
+/// that styling HTML, comments, images and picture text are removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     /// A blank-line separated block: prose, list or block quote.
@@ -49,7 +49,8 @@ pub enum Block {
 /// formula with its paragraph) may exceed it rather than be cut.
 pub const TARGET_CHARS: usize = 1_500;
 
-/// One searchable piece of a paper. `text` is verbatim: no title, no heading.
+/// One searchable piece of a paper. `text` is the paper's own words, cleaned of
+/// styling HTML, with no title and no heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passage {
     pub section: String,
@@ -74,6 +75,7 @@ pub enum WarningKind {
     StrayPictureTextEnd,
     UnclosedComment,
     UnclosedFrontMatter,
+    FenceSpansHeading,
 }
 
 impl std::fmt::Display for WarningKind {
@@ -85,6 +87,9 @@ impl std::fmt::Display for WarningKind {
             WarningKind::StrayPictureTextEnd => "picture text ends but never started",
             WarningKind::UnclosedComment => "unclosed <!-- comment",
             WarningKind::UnclosedFrontMatter => "front matter opened by --- but never closed",
+            WarningKind::FenceSpansHeading => {
+                "``` fence contains a heading line; check for a stray ```"
+            }
         };
         formatter.write_str(message)
     }
@@ -249,6 +254,97 @@ mod tests {
         assert_eq!(names, ["Paper"]);
     }
 
+    fn warning(line: usize, kind: WarningKind) -> MarkdownWarning {
+        MarkdownWarning { line, kind }
+    }
+
+    #[test]
+    fn warning_messages_read_for_the_console() {
+        assert_eq!(WarningKind::UnclosedFence.to_string(), "unclosed ``` fence");
+        assert_eq!(
+            WarningKind::UnclosedFormula.to_string(),
+            "unclosed $$ formula"
+        );
+        assert_eq!(
+            WarningKind::UnclosedPictureText.to_string(),
+            "picture text starts but never ends"
+        );
+        assert_eq!(
+            WarningKind::StrayPictureTextEnd.to_string(),
+            "picture text ends but never started"
+        );
+        assert_eq!(
+            WarningKind::UnclosedComment.to_string(),
+            "unclosed <!-- comment"
+        );
+        assert_eq!(
+            WarningKind::UnclosedFrontMatter.to_string(),
+            "front matter opened by --- but never closed"
+        );
+    }
+
+    #[test]
+    fn warning_line_counts_front_matter() {
+        let text = "---\ntitle: T\n---\n# H\n\n```\ncode\n";
+        assert_eq!(
+            split_passages(text).warnings,
+            [warning(6, WarningKind::UnclosedFence)]
+        );
+    }
+
+    #[test]
+    fn unclosed_front_matter_warns_at_line_one() {
+        let text = "---\ntitle: T\n\nBody 1.\n";
+        assert_eq!(
+            split_passages(text).warnings,
+            [warning(1, WarningKind::UnclosedFrontMatter)]
+        );
+    }
+
+    #[test]
+    fn bom_does_not_shift_lines_or_hide_front_matter() {
+        let text = "\u{feff}---\ntitle: T\n---\n\n```\ncode\n";
+        let chunks = split_passages(text);
+        assert_eq!(chunks.warnings, [warning(5, WarningKind::UnclosedFence)]);
+        assert!(chunks.passages.iter().all(|p| !p.text.contains("title")));
+    }
+
+    #[test]
+    fn warnings_come_in_line_order() {
+        let text = "$$\nx\n## A\n\nText <!-- open\n\n## B\n\n```\nc\n";
+        let lines: Vec<usize> = split_passages(text)
+            .warnings
+            .iter()
+            .map(|w| w.line)
+            .collect();
+        assert_eq!(lines, [1, 5, 9]);
+    }
+
+    #[test]
+    fn clean_paper_has_no_warnings() {
+        assert!(
+            split_passages("---\ntitle: T\n---\n# H\n\nBody.\n")
+                .warnings
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn size_is_counted_after_html_removal() {
+        let markup = format!(
+            "<span class=\"{}\">{}</span>",
+            "x".repeat(300),
+            "a".repeat(700)
+        );
+        let text = format!("{markup}\n\n{markup}\n");
+        let passages = split_passages(&text).passages;
+        assert_eq!(passages.len(), 1);
+        assert_eq!(
+            passages[0].text,
+            format!("{}\n\n{}", "a".repeat(700), "a".repeat(700))
+        );
+    }
+
     /// Real-library check. Run: `ACSRCH_LIBRARY=<dir> cargo test real_library -- --ignored --nocapture`.
     /// Asserts invariants only; warnings and counts are printed for the reader.
     #[test]
@@ -352,7 +448,7 @@ mod tests {
                 let names_tag: bool = ["<br", "<sup", "<mark"]
                     .iter()
                     .any(|tag| lower.contains(tag));
-                return names_tag && html::strip_styling_html(line).text != line;
+                return names_tag && crate::styling_html::strip_styling_html(line).text != line;
             }
             false
         })
@@ -398,5 +494,13 @@ mod tests {
             Block::Paragraph(text) | Block::Formula(text) | Block::Fence(text) => text.clone(),
             Block::Table(rows) => rows.join("\n"),
         }
+    }
+
+    #[test]
+    fn fence_spanning_heading_message_names_the_cause() {
+        assert_eq!(
+            WarningKind::FenceSpansHeading.to_string(),
+            "``` fence contains a heading line; check for a stray ```"
+        );
     }
 }
