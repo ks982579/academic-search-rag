@@ -39,4 +39,53 @@ pub enum AppError {
 
     #[error("SurrealDB query failed: {message}")]
     DatabaseQuery { message: String },
+
+    #[error("Cannot reach Ollama at {endpoint}. Start it with ollama serve.")]
+    OllamaUnreachable { endpoint: String },
+
+    #[error("Ollama at {endpoint} did not answer within {seconds} s.")]
+    OllamaTimeout { endpoint: String, seconds: u64 },
+
+    #[error("Ollama has no model {model}. Pull it with ollama pull {model}.")]
+    EmbeddingModelMissing { model: String },
+
+    // Built by `Embedder` (ACSRCH-00004 WP2); remove the allow then.
+    #[allow(dead_code)]
+    #[error(
+        "Input {index} is {chars} characters, more than the embedding model can read. \
+         It was not truncated."
+    )]
+    EmbeddingInputTooLong { index: usize, chars: usize },
+
+    #[error("Ollama embedding failed with status {status}: {message}")]
+    EmbeddingFailed { status: u16, message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn too_long_input_names_index_and_length() {
+        let message = AppError::EmbeddingInputTooLong {
+            index: 2,
+            chars: 4321,
+        }
+        .to_string();
+        assert!(message.contains("Input 2 is 4321 characters"), "{message}");
+        assert!(message.contains("not truncated"), "{message}");
+    }
+
+    #[test]
+    fn timeout_names_endpoint_and_seconds() {
+        let message = AppError::OllamaTimeout {
+            endpoint: "http://127.0.0.1:11434".to_string(),
+            seconds: 120,
+        }
+        .to_string();
+        assert_eq!(
+            message,
+            "Ollama at http://127.0.0.1:11434 did not answer within 120 s."
+        );
+    }
 }

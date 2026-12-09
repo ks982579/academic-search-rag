@@ -8,6 +8,9 @@ mod chunk;
 mod collection;
 mod config;
 mod db;
+// Used from ACSRCH-00005 (index); remove then.
+#[allow(dead_code)]
+mod embed;
 mod error;
 mod init;
 mod schema;
