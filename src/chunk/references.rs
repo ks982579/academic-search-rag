@@ -14,18 +14,28 @@ const ROMAN_NUMERAL_CHARS: &str = "IVXLCDM";
 /// Drops each References section and everything under it up to the next heading of
 /// the same or higher level (fewer or equal `#`); deeper headings inside belong to it.
 pub fn drop_references(sections: Vec<Section>) -> Vec<Section> {
+    let dropped: Vec<bool> = references_flags(&sections);
+    sections
+        .into_iter()
+        .zip(dropped)
+        .filter(|(_, is_dropped)| !is_dropped)
+        .map(|(section, _)| section)
+        .collect()
+}
+
+/// One flag per section: true when `drop_references` removes it.
+pub fn references_flags(sections: &[Section]) -> Vec<bool> {
     let mut skipping_level: Option<usize> = None;
-    let mut kept: Vec<Section> = Vec::new();
-    for section in sections {
-        if skipping_level.is_some_and(|level| section.level > level) {
-            continue;
-        }
-        skipping_level = is_references_heading(&section.name).then_some(section.level);
-        if skipping_level.is_none() {
-            kept.push(section);
-        }
-    }
-    kept
+    sections
+        .iter()
+        .map(|section| {
+            if skipping_level.is_some_and(|level| section.level > level) {
+                return true;
+            }
+            skipping_level = is_references_heading(&section.name).then_some(section.level);
+            skipping_level.is_some()
+        })
+        .collect()
 }
 
 /// True for `References`, `6. REFERENCES`, `V. Reference`, `Bibliography:` and kin.
@@ -74,6 +84,17 @@ mod tests {
             .into_iter()
             .map(|kept| kept.name)
             .collect()
+    }
+
+    #[test]
+    fn flags_mark_references_and_their_deeper_sections() {
+        let sections = vec![
+            section("Body", 2),
+            section("References", 2),
+            section("14", 3),
+            section("Appendix", 2),
+        ];
+        assert_eq!(references_flags(&sections), [false, true, true, false]);
     }
 
     #[test]

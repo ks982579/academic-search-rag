@@ -7,11 +7,14 @@ use super::sentences::split_sentences;
 use super::{Block, Section, TARGET_CHARS};
 
 const UNIT_SEPARATOR: &str = "\n\n";
-const SENTENCE_SEPARATOR: &str = " ";
+/// Sentence pieces carry their own trailing whitespace, so none is added.
+const SENTENCE_SEPARATOR: &str = "";
 const LINE_SEPARATOR: &str = "\n";
 /// Longest paragraph worth repeating at the start of the next passage.
 const OVERLAP_MAX_CHARS: usize = TARGET_CHARS / 2;
 const SEPARATOR_ROW_CHARS: &str = "|-: \t";
+/// A table header is the first row plus the `|---|` row.
+const TABLE_HEADER_ROWS: usize = 2;
 
 /// What packing may do with a piece of a section.
 struct Unit {
@@ -79,8 +82,8 @@ fn paragraph_units(text: &str) -> Vec<Unit> {
 /// Over-long tables split between rows; a piece repeats the header and `|---|` row.
 fn table_units(rows: &[String]) -> Vec<Unit> {
     let whole: String = rows.join(LINE_SEPARATOR);
-    let has_header: bool = rows.len() >= 2 && is_separator_row(&rows[1]);
-    let header_rows: usize = if has_header { 2 } else { 0 };
+    let has_header: bool = rows.len() >= TABLE_HEADER_ROWS && is_separator_row(&rows[1]);
+    let header_rows: usize = if has_header { TABLE_HEADER_ROWS } else { 0 };
     let pieces: Vec<String> = if char_count(&whole) <= TARGET_CHARS || rows.len() <= header_rows {
         vec![whole]
     } else {
@@ -132,9 +135,10 @@ fn greedy_join(items: &[String], separator: &str, reserved_chars: usize) -> Vec<
     let mut pieces: Vec<String> = Vec::new();
     let mut current: String = String::new();
     for item in items {
-        let joined_len: usize = char_count(&current) + char_count(separator) + char_count(item);
+        let joined_len: usize =
+            char_count(&current) + char_count(separator) + char_count(item.trim_end());
         if !current.is_empty() && joined_len > limit {
-            pieces.push(std::mem::take(&mut current));
+            pieces.push(take_trimmed(&mut current));
         }
         if !current.is_empty() {
             current.push_str(separator);
@@ -142,9 +146,13 @@ fn greedy_join(items: &[String], separator: &str, reserved_chars: usize) -> Vec<
         current.push_str(item);
     }
     if !current.is_empty() {
-        pieces.push(current);
+        pieces.push(take_trimmed(&mut current));
     }
     pieces
+}
+
+fn take_trimmed(text: &mut String) -> String {
+    std::mem::take(text).trim_end().to_string()
 }
 
 /// Joins units into passages. A new passage opens with the last unit of the one
@@ -464,5 +472,24 @@ mod tests {
     #[test]
     fn empty_section_gives_no_passage() {
         assert!(pack_section(&section_of(vec![])).is_empty());
+    }
+
+    #[test]
+    fn split_paragraph_keeps_original_whitespace() {
+        let sentence = |letter: char| format!("{}.", run(letter, 498));
+        let paragraph = format!(
+            "{}\n{}  {} {}",
+            sentence('A'),
+            sentence('B'),
+            sentence('C'),
+            sentence('D')
+        );
+        let passages = pack_section(&section_of(vec![Block::Paragraph(paragraph)]));
+        assert_eq!(passages.len(), 2);
+        assert_eq!(
+            passages[0],
+            format!("{}\n{}  {}", sentence('A'), sentence('B'), sentence('C'))
+        );
+        assert_eq!(passages[1], sentence('D'));
     }
 }

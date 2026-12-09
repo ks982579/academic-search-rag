@@ -1,15 +1,19 @@
 //! Splits one `paper.md` into sections of typed blocks, ready for packing into
 //! passages. Pure: text in, values out; no file or database access.
 //!
-//! Flow: `body_after_front_matter` -> `blocks::parse_sections` (headings, fences,
-//! formulas, tables; picture text and images dropped) -> `references::drop_references`.
+//! Flow: `split_front_matter` -> `blocks::parse_sections` (headings, fences,
+//! formulas, tables; picture text, images and styling HTML dropped) ->
+//! `references::drop_references` -> `pack::pack_section`. Markdown problems come
+//! back as warnings; the caller decides how to show them.
 
 mod blocks;
+mod html;
 mod pack;
 mod references;
 mod sentences;
+mod spans;
 
-use crate::citation::front_matter::body_after_front_matter;
+use crate::citation::front_matter::split_front_matter;
 
 /// Heading text of the section before the first heading.
 pub const PREFACE_NAME: &str = "";
@@ -54,9 +58,49 @@ pub struct Passage {
     pub position: usize,
 }
 
+/// Something in the markdown that changes how it is read; the user can fix the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownWarning {
+    /// 1-based line in the whole file, front matter included.
+    pub line: usize,
+    pub kind: WarningKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarningKind {
+    UnclosedFence,
+    UnclosedFormula,
+    UnclosedPictureText,
+    StrayPictureTextEnd,
+    UnclosedComment,
+    UnclosedFrontMatter,
+}
+
+impl std::fmt::Display for WarningKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message: &str = match self {
+            WarningKind::UnclosedFence => "unclosed ``` fence",
+            WarningKind::UnclosedFormula => "unclosed $$ formula",
+            WarningKind::UnclosedPictureText => "picture text starts but never ends",
+            WarningKind::StrayPictureTextEnd => "picture text ends but never started",
+            WarningKind::UnclosedComment => "unclosed <!-- comment",
+            WarningKind::UnclosedFrontMatter => "front matter opened by --- but never closed",
+        };
+        formatter.write_str(message)
+    }
+}
+
+/// Passages of one paper plus the markdown problems met on the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chunks {
+    pub passages: Vec<Passage>,
+    pub warnings: Vec<MarkdownWarning>,
+}
+
 /// Splits a paper's markdown into passages. Infallible: any text gives a result.
-pub fn split_passages(markdown: &str) -> Vec<Passage> {
-    split_sections(markdown)
+pub fn split_passages(markdown: &str) -> Chunks {
+    let (sections, warnings) = read_sections(markdown);
+    let passages: Vec<Passage> = sections
         .iter()
         .flat_map(|section| {
             pack::pack_section(section)
@@ -69,7 +113,8 @@ pub fn split_passages(markdown: &str) -> Vec<Passage> {
             text,
             position,
         })
-        .collect()
+        .collect();
+    Chunks { passages, warnings }
 }
 
 /// Text sent to the embedding model: title, section, then the passage. The prefix
@@ -84,8 +129,25 @@ pub fn embedding_input(title: &str, passage: &Passage) -> String {
 
 /// Sections of a paper's body: no front matter, no References sections.
 pub fn split_sections(markdown: &str) -> Vec<Section> {
-    let body: &str = body_after_front_matter(markdown);
-    references::drop_references(blocks::parse_sections(body))
+    read_sections(markdown).0
+}
+
+/// Sections plus warnings in line order. Line numbers count the whole file.
+fn read_sections(markdown: &str) -> (Vec<Section>, Vec<MarkdownWarning>) {
+    let front_matter = split_front_matter(markdown);
+    let body: &str = &markdown[front_matter.body_start..];
+    let first_body_line: usize = 1 + markdown[..front_matter.body_start].matches('\n').count();
+    let (sections, parse_warnings) = blocks::parse_sections(body, first_body_line);
+    let mut warnings: Vec<MarkdownWarning> = Vec::new();
+    if front_matter.unclosed {
+        warnings.push(MarkdownWarning {
+            line: 1,
+            kind: WarningKind::UnclosedFrontMatter,
+        });
+    }
+    warnings.extend(parse_warnings);
+    warnings.sort_by_key(|warning| warning.line);
+    (references::drop_references(sections), warnings)
 }
 
 #[cfg(test)]
@@ -115,7 +177,7 @@ mod tests {
     #[test]
     fn positions_count_from_zero_across_sections() {
         let text = "Pre 1.\n\n# A\n\nOne 2.\n\n# B\n\nTwo 3.\n";
-        let passages = split_passages(text);
+        let passages = split_passages(text).passages;
         let positions: Vec<usize> = passages.iter().map(|p| p.position).collect();
         let sections: Vec<&str> = passages.iter().map(|p| p.section.as_str()).collect();
         assert_eq!(positions, [0, 1, 2]);
@@ -126,7 +188,7 @@ mod tests {
     fn stored_text_has_no_title_or_section() {
         let text = "---\ntitle: \"Hidden\"\n---\n# Sec\n\nBody 9.\n";
         assert_eq!(
-            split_passages(text),
+            split_passages(text).passages,
             [Passage {
                 section: "Sec".into(),
                 text: "Body 9.".into(),
@@ -137,7 +199,7 @@ mod tests {
 
     #[test]
     fn heading_without_body_gives_no_passage() {
-        assert!(split_passages("# Only heading\n").is_empty());
+        assert!(split_passages("# Only heading\n").passages.is_empty());
     }
 
     #[test]
@@ -146,7 +208,7 @@ mod tests {
         let b = "b".repeat(700);
         let c = "c".repeat(700);
         let text = format!("# S1\n\n{a}\n\n{b}\n\n# S2\n\n{c}\n");
-        let passages = split_passages(&text);
+        let passages = split_passages(&text).passages;
         assert_eq!(passages.len(), 2);
         assert_eq!(passages[1].text, c);
     }
@@ -188,7 +250,7 @@ mod tests {
     }
 
     /// Real-library check. Run: `ACSRCH_LIBRARY=<dir> cargo test real_library -- --ignored --nocapture`.
-    /// Asserts invariants only; counts are printed for the reader to judge the sentence rule.
+    /// Asserts invariants only; warnings and counts are printed for the reader.
     #[test]
     #[ignore]
     fn real_library() {
@@ -197,25 +259,53 @@ mod tests {
             return;
         };
         let mut problems: Vec<String> = Vec::new();
+        let mut warning_lines: Vec<String> = Vec::new();
         let (mut files, mut passages, mut oversize, mut longest) = (0, 0, 0, 0);
         for path in paper_md_paths(std::path::Path::new(&library)) {
             let markdown: String = std::fs::read_to_string(&path).expect("read paper.md");
+            let name: String = display_name(&path);
+            let chunks: Chunks = split_passages(&markdown);
             files += 1;
-            for passage in split_passages(&markdown) {
+            warning_lines.extend(
+                chunks
+                    .warnings
+                    .iter()
+                    .map(|warning| format!("{name}:{}: {}", warning.line, warning.kind)),
+            );
+            for passage in &chunks.passages {
                 let length: usize = passage.text.chars().count();
                 passages += 1;
                 oversize += usize::from(length > TARGET_CHARS);
                 longest = longest.max(length);
                 problems
-                    .extend(passage_problems(&passage).map(|p| format!("{}: {p}", path.display())));
+                    .extend(passage_problems(passage).map(|problem| format!("{name}: {problem}")));
             }
+            problems.extend(
+                references_leaks(&markdown, &chunks.passages)
+                    .into_iter()
+                    .map(|problem| format!("{name}: {problem}")),
+            );
         }
-        println!("files {files} passages {passages} oversize {oversize} max_chars {longest}");
+        warning_lines.iter().for_each(|line| println!("{line}"));
+        println!(
+            "files {files} passages {passages} oversize {oversize} max_chars {longest} warnings {}",
+            warning_lines.len()
+        );
         problems
             .iter()
             .take(20)
             .for_each(|problem| println!("PROBLEM {problem}"));
         assert!(problems.is_empty(), "{} problems", problems.len());
+    }
+
+    /// `<folder>/paper.md`, so warnings read the same on every machine.
+    fn display_name(path: &std::path::Path) -> String {
+        let folder: &str = path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or("?");
+        format!("{folder}/paper.md")
     }
 
     fn paper_md_paths(library: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -231,22 +321,82 @@ mod tests {
     fn passage_problems(passage: &Passage) -> impl Iterator<Item = String> {
         let lines: Vec<&str> = passage.text.lines().collect();
         let formula_lines: usize = lines.iter().filter(|line| line.trim() == "$$").count();
-        let has_references_heading: bool = lines.iter().any(|line| {
-            let name: &str = line.trim_start_matches('#');
-            line.starts_with('#') && references::is_references_heading(name.trim())
-        });
         [
             passage
                 .text
                 .trim()
                 .is_empty()
-                .then(|| "empty passage".to_string()),
+                .then(|| format!("empty passage {}", passage.position)),
             (formula_lines % 2 == 1)
                 .then(|| format!("odd $$ lines in passage {}", passage.position)),
-            has_references_heading
-                .then(|| format!("references heading in passage {}", passage.position)),
+            references::is_references_heading(&passage.section)
+                .then(|| format!("passage {} sits in a References section", passage.position)),
+            has_styling_html_leak(&passage.text)
+                .then(|| format!("styling HTML left in passage {}", passage.position)),
         ]
         .into_iter()
         .flatten()
+    }
+
+    /// `<br>`, `<sup>` or `<mark>` outside fences, `$$` blocks, inline code and math.
+    fn has_styling_html_leak(passage_text: &str) -> bool {
+        let (mut in_fence, mut in_formula) = (false, false);
+        passage_text.lines().any(|line| {
+            let trimmed: &str = line.trim();
+            if trimmed.starts_with("```") {
+                in_fence = !in_fence;
+            } else if trimmed == "$$" {
+                in_formula = !in_formula;
+            } else if !in_fence && !in_formula {
+                let lower: String = line.to_lowercase();
+                let names_tag: bool = ["<br", "<sup", "<mark"]
+                    .iter()
+                    .any(|tag| lower.contains(tag));
+                return names_tag && html::strip_styling_html(line).text != line;
+            }
+            false
+        })
+    }
+
+    const REFERENCE_PREFIX_CHARS: usize = 40;
+
+    /// Texts that sit inside a References span in the undropped parse but still show
+    /// up in a passage. A prefix also found in kept text is skipped: it is a repeat.
+    fn references_leaks(markdown: &str, passages: &[Passage]) -> Vec<String> {
+        let body_start: usize = split_front_matter(markdown).body_start;
+        let (sections, _) = blocks::parse_sections(&markdown[body_start..], 1);
+        let flags: Vec<bool> = references::references_flags(&sections);
+        let texts_where = |dropped: bool| -> Vec<String> {
+            sections
+                .iter()
+                .zip(&flags)
+                .filter(|(_, flag)| **flag == dropped)
+                .flat_map(|(section, _)| section.blocks.iter().map(block_text))
+                .collect()
+        };
+        let kept: String = texts_where(false).join("\n");
+        let shown: String = passages
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<&str>>()
+            .join("\n");
+        texts_where(true)
+            .iter()
+            .map(|text| {
+                text.chars()
+                    .take(REFERENCE_PREFIX_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|prefix| prefix.chars().count() == REFERENCE_PREFIX_CHARS)
+            .filter(|prefix| !kept.contains(prefix.as_str()) && shown.contains(prefix.as_str()))
+            .map(|prefix| format!("References text in a passage: {prefix}"))
+            .collect()
+    }
+
+    fn block_text(block: &Block) -> String {
+        match block {
+            Block::Paragraph(text) | Block::Formula(text) | Block::Fence(text) => text.clone(),
+            Block::Table(rows) => rows.join("\n"),
+        }
     }
 }

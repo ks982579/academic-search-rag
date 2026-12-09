@@ -24,35 +24,62 @@ pub fn parse_front_matter(text: &str) -> Result<CitationFields, SourceError> {
 const FENCE: &str = "---";
 
 fn front_matter_lines(text: &str) -> Result<Vec<&str>, SourceError> {
-    let mut lines = text.lines().map(|line| line.trim_end());
-    if lines.next() != Some(FENCE) {
-        return Err(SourceError("no front matter: first line is not ---".into()));
+    let split: FrontMatterSplit = split_front_matter(text);
+    match split.inside {
+        Some(inside) => Ok(inside.lines().map(|line| line.trim_end()).collect()),
+        None if split.unclosed => Err(SourceError("front matter is not closed by ---".into())),
+        None => Err(SourceError("no front matter: first line is not ---".into())),
     }
-    let mut inside: Vec<&str> = Vec::new();
-    for line in lines {
-        if line == FENCE {
-            return Ok(inside);
-        }
-        inside.push(line);
-    }
-    Err(SourceError("front matter is not closed by ---".into()))
 }
 
-/// The text after the closing `---` line. Missing or unclosed front matter is
-/// not front matter, so the whole text is body.
-pub fn body_after_front_matter(text: &str) -> &str {
-    let mut lines = text.split_inclusive('\n');
-    let Some(first) = lines.next().filter(|line| line.trim_end() == FENCE) else {
-        return text;
+/// Where front matter ends. `inside` is the text between the two `---` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontMatterSplit<'a> {
+    pub inside: Option<&'a str>,
+    /// Byte offset in the text where the body starts: after the closing `---`
+    /// line; without closed front matter, after a leading BOM (else 0).
+    pub body_start: usize,
+    /// First line is `---` but no closing `---` follows.
+    pub unclosed: bool,
+}
+
+const BYTE_ORDER_MARK: &str = "\u{feff}";
+
+/// The one place that knows the front matter fence rule. Missing or unclosed
+/// front matter is not front matter, so the whole text is body. A leading BOM is
+/// skipped: editors add it and it would hide the first `---`.
+pub fn split_front_matter(text: &str) -> FrontMatterSplit<'_> {
+    let bom_len: usize = if text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK.len()
+    } else {
+        0
     };
-    let mut body_start: usize = first.len();
+    let mut lines = text[bom_len..].split_inclusive('\n');
+    let Some(first) = lines.next().filter(|line| line.trim_end() == FENCE) else {
+        return FrontMatterSplit {
+            inside: None,
+            body_start: bom_len,
+            unclosed: false,
+        };
+    };
+    let inside_start: usize = bom_len + first.len();
+    let mut body_start: usize = inside_start;
     for line in lines {
+        let inside_end: usize = body_start;
         body_start += line.len();
         if line.trim_end() == FENCE {
-            return &text[body_start..];
+            return FrontMatterSplit {
+                inside: Some(&text[inside_start..inside_end]),
+                body_start,
+                unclosed: false,
+            };
         }
     }
-    text
+    FrontMatterSplit {
+        inside: None,
+        body_start: bom_len,
+        unclosed: true,
+    }
 }
 
 /// Value of a top-level `key:` line, or `None` when the key is absent.
@@ -107,6 +134,10 @@ fn split_authors(raw: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn body_of(text: &str) -> &str {
+        &text[split_front_matter(text).body_start..]
+    }
+
     fn document(front_matter_lines: &str) -> String {
         format!("---\n{front_matter_lines}---\n\nBody text.\n")
     }
@@ -114,30 +145,52 @@ mod tests {
     #[test]
     fn body_starts_after_closing_fence() {
         let text = "---\ntitle: \"T\"\n---\nBody 4417.\n\nMore.\n";
-        assert_eq!(body_after_front_matter(text), "Body 4417.\n\nMore.\n");
+        assert_eq!(body_of(text), "Body 4417.\n\nMore.\n");
     }
 
     #[test]
     fn body_handles_crlf_fences() {
         let text = "---\r\ntitle: T\r\n---\r\nBody 4417.\r\n";
-        assert_eq!(body_after_front_matter(text), "Body 4417.\r\n");
+        assert_eq!(body_of(text), "Body 4417.\r\n");
     }
 
     #[test]
     fn body_of_unclosed_front_matter_is_whole_text() {
         let text = "---\ntitle: \"No end\"\nBody text.\n";
-        assert_eq!(body_after_front_matter(text), text);
+        assert_eq!(body_of(text), text);
     }
 
     #[test]
     fn body_without_front_matter_is_whole_text() {
         let text = "# Heading\n\n---\nnot front matter\n---\n";
-        assert_eq!(body_after_front_matter(text), text);
+        assert_eq!(body_of(text), text);
     }
 
     #[test]
     fn body_of_closed_front_matter_without_body_is_empty() {
-        assert_eq!(body_after_front_matter("---\ntitle: T\n---"), "");
+        assert_eq!(body_of("---\ntitle: T\n---"), "");
+    }
+
+    #[test]
+    fn body_skips_leading_bom() {
+        let text = "\u{feff}---\ntitle: \"T\"\n---\nBody 4417.\n";
+        assert_eq!(body_of(text), "Body 4417.\n");
+        assert_eq!(
+            parse_front_matter(text).unwrap().title.as_deref(),
+            Some("T")
+        );
+    }
+
+    #[test]
+    fn bom_without_front_matter_is_dropped_from_body() {
+        assert_eq!(body_of("\u{feff}# Heading\n"), "# Heading\n");
+    }
+
+    #[test]
+    fn unclosed_front_matter_is_flagged() {
+        assert!(split_front_matter("---\ntitle: T\nBody\n").unclosed);
+        assert!(!split_front_matter("# Heading\n").unclosed);
+        assert!(!split_front_matter("---\ntitle: T\n---\nBody\n").unclosed);
     }
 
     #[test]
