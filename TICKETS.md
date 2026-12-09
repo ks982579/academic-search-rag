@@ -49,7 +49,7 @@ commits on main.
 	- Status: Backlog
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like `index <folder> --collection <name>` to store every paper's passages and re-embed only changed papers on later runs, so the search index stays current without redoing 300 papers.
-	- Notes: DESIGN.md §2 goals 1–2: index every folder with `paper.md`; re-embed only papers whose `paper.md` SHA-256 changed; remove papers whose folder or `paper.md` is gone. Read-only on the library (CLAUDE.md). Related: ACSRCH-00001, ACSRCH-00002, ACSRCH-00003, ACSRCH-00004.
+	- Notes: DESIGN.md §2 goals 1–2: index every folder with `paper.md`; re-embed only papers whose `paper.md` SHA-256 changed; remove papers whose folder or `paper.md` is gone. Read-only on the library (CLAUDE.md). Print each `MarkdownWarning` from `chunk::split_passages` as `<folder>/paper.md:<line>: <kind>` (ACSRCH-00003 returns them; printing deferred here). Remove `#[allow(dead_code)]` on `citation`, `chunk`, `spans` and `styling_html` in `src/main.rs` once `index` calls them. Related: ACSRCH-00001, ACSRCH-00002, ACSRCH-00003, ACSRCH-00004.
 
 - [ ] ACSRCH-00006
 	- Type: Story
@@ -99,3 +99,17 @@ commits on main.
 	- StartDate: 2026-12-09
 	- UserStory: As the researcher, I would like to set the SurrealDB address in one place for both the CLI and the start script, so I can change the port without a rebuild.
 	- Notes: On 2026-12-09 the address is set twice: `ENDPOINT = "ws://127.0.0.1:8420"` in `src/db/mod.rs` and `BIND_ADDRESS="127.0.0.1:8420"` in `scripts/start-db.sh`. Changing one without the other makes the CLI report the server as down. `.env` is already read by both. Related: ACSRCH-00001.
+
+- [ ] ACSRCH-00013
+	- Type: Bug
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like reference lists without a References heading left out of passages, so search does not return citation lists as matches.
+	- Notes: On 2026-12-09, 9 of 303 `paper.md` files have no heading that `is_references_heading` accepts (`src/chunk/references.rs:43`; script reusing the rule): `a_comparison_of_transformer_recurrent_neural__sinhala_mt`, `attention_is_all_you_need`, `audio_rendering_of_mathematical_expressions__mathml_and_latex`, `handbook_for_spoken_mathematics`, `how_to_read_a_paper_book`, `how_to_read_mathematics_a_study_guide`, `machine_translation_of_latex_based__spoken_mathematics`, `mathtalk-the_design_of_an_interface_for__using_speech`, `the_depth-to-width_interplay_in_self-attention`. In at least 2 the list sits inside a paragraph: `attention_is_all_you_need/paper.md:375` (`**References** [1] Jimmy Lei Ba…`) and `a_comparison_of_transformer_recurrent_neural__sinhala_mt/paper.md:176` (`References References **[1] D. Bahdanau…`). The other 7 not checked; some are books and may have no list. Related: ACSRCH-00003.
+
+- [ ] ACSRCH-00014
+	- Type: Bug
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like dollar amounts treated as text, not math, so long passages still split at sentence ends and styling HTML between amounts is removed.
+	- Notes: `math_mask` (`src/spans.rs:9`) pairs any two `$` in a paragraph as inline math. Inside it, sentence ends are not split points and `strip_styling_html` keeps tags. Known limit in `docs/ARCHITECTURE.md`. On 2026-12-09, 17 `paper.md` files have a line with two `$<digit>` amounts; most in `chain-of-thought_prompting_elicits__language_models/paper.md` (11 lines, e.g. line 541 `125% of $40.00 … = $50.00`). Affected passage count not measured. Related: ACSRCH-00003.
