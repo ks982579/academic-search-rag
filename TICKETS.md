@@ -63,3 +63,38 @@ commits on main.
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like a Claude Code skill that runs `search --json`, so Claude can answer questions from my papers with citations.
 	- Notes: DESIGN.md §4: Claude Code uses the tool through a skill. §3: no answer generation in the tool; Claude answers from the returned passages. Related: ACSRCH-00006.
+
+- [ ] ACSRCH-00008
+	- Type: Bug
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like `.bib` parse warnings to point at the right place in the file, so I can find and fix a broken export.
+	- Notes: On 2026-12-08 `src/citation/bibtex.rs` prepends `@string` definitions for `Sept`, `June`, `July` (biblatex 0.12 rejects these month names) before parsing. Error spans now count those bytes: `comparison_of_complex_mathematical_notation__plagiarism_detection/4035922.bib` warns `expected comma: 437-437`; before the prefix it read `363-363` (real-library runs of `real_library`, 2026-12-08). Related: ACSRCH-00002.
+
+- [ ] ACSRCH-00009
+	- Type: Bug
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like a front-matter author written `Last, First` kept as one name, so papers without citation files list their authors correctly.
+	- Notes: On 2026-12-08 `split_authors` in `src/citation/front_matter.rs` splits on `,` and ` and ` when the value has no `;`. Reviewer probe: `author: "Lee, Ann and Kim, Bo"` gives 4 names. `"Smith, John"` (one author) and `"John Smith, Jane Doe"` (two) look alike, so the fix needs a rule. 0 folders affected on 2026-12-08: every folder with authors has a `.ris` or `.bib`. Related: ACSRCH-00002.
+
+- [ ] ACSRCH-00010
+	- Type: Story
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like `init` to tell me when an existing collection's schema differs from the current one, so a changed field or index is not silently kept old.
+	- Notes: All 18 statements in `src/schema.surql` use `IF NOT EXISTS`. Observed on SurrealDB 4.0.2 during ACSRCH-00001 (2026-12-08): re-running a `DEFINE … IF NOT EXISTS` keeps the old definition with no message. Changing the vector size, a field type or the analyzer would go unnoticed. Related: ACSRCH-00001.
+
+- [ ] ACSRCH-00011
+	- Type: Task
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like aborted test runs to leave no `surreal` test servers running, so stray processes do not pile up.
+	- Notes: `src/db/test_server.rs` stops its `surreal start … memory` child in `impl Drop for TestServer`. Drop does not run when the test process aborts. Observed 2026-12-08 in ACSRCH-00001: a kv-mem stack overflow crash left test servers running; they were killed by pid. Related: ACSRCH-00001.
+
+- [ ] ACSRCH-00012
+	- Type: Story
+	- Status: Backlog
+	- StartDate: 2026-12-09
+	- UserStory: As the researcher, I would like to set the SurrealDB address in one place for both the CLI and the start script, so I can change the port without a rebuild.
+	- Notes: On 2026-12-09 the address is set twice: `ENDPOINT = "ws://127.0.0.1:8420"` in `src/db/mod.rs` and `BIND_ADDRESS="127.0.0.1:8420"` in `scripts/start-db.sh`. Changing one without the other makes the CLI report the server as down. `.env` is already read by both. Related: ACSRCH-00001.
