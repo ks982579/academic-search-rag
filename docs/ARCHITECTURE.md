@@ -34,12 +34,20 @@ flowchart LR
 | `src/db/mod.rs` | `Database` facade over `surrealdb`: connect with timeout, sign in, run script |
 | `src/db/test_server.rs` | Test only: spawns `surreal start memory` on a free port |
 | `src/schema.rs`, `src/schema.surql` | Collection schema, `NAMESPACE`, `EMBEDDING_DIMENSIONS` |
-| `src/citation/mod.rs` | `CitationFields` per source, `SourceError`, `clean_title` |
+| `src/citation/mod.rs` | `CitationFields` per source, `SourceError`, `clean_title` (whitespace collapse over `styling_html::strip_styling_html`) |
+| `src/styling_html.rs` | The one styling-HTML cleaner, used by `citation` and `chunk`. `strip_styling_html` removes `br sup sub mark u b i em strong span p div font scp` tags (tag = name then `>`, `/>` or `name=` attributes; one line) and nested `<!-- -->` comments outside inline code and math; `<br>` → space. Other tag-shaped text (`<eos>`, SSML, MathML, `a <b then`) stays |
+| `src/spans.rs` | Masks for inline code and balanced `$…$` math, used by `styling_html` and `chunk::sentences` |
 | `src/citation/folder.rs` | `read_citation(folder)`: lists `*.ris`, `*.bib`, `paper.md`; orders them; fills each field from the first source that has it. Returns `Citation` with warnings, or `CitationError` |
 | `src/citation/ris.rs` | Pure RIS reader (hand-written). Strips a BOM, stops at `ER`, joins wrapped lines, year from PY, DA, then Y1. No tag lines is an error |
 | `src/citation/bibtex.rs` | `biblatex` wrapper: first entry's title, authors (`prefix Last, Given, suffix`; `others` dropped), year. Defines `Sept`, `June`, `July` month names, which biblatex rejects |
-| `src/citation/front_matter.rs` | Pure reader of `title:` and `author:` in `paper.md` YAML front matter (no YAML crate) |
+| `src/citation/front_matter.rs` | Pure reader of `title:` and `author:` in `paper.md` YAML front matter (no YAML crate). `split_front_matter`: the one `---` fence scan, shared with `chunk`; skips a BOM |
 | `src/citation/test_folder.rs` | Test only: temporary paper folder |
+| `src/chunk/mod.rs` | `split_passages(markdown)` → `Chunks { passages, warnings }`; `Passage { section, text, position }`; `embedding_input(title, passage)`; `TARGET_CHARS` = 1,500; `MarkdownWarning`, `WarningKind` |
+| `src/chunk/blocks.rs` | Line scanner: sections at ATX headings; blocks `Paragraph`, `Formula` (`$$` lines), `Table` (`\|` lines), `Fence` (```). Drops picture text and image lines (a caption after an image stays paragraph text). Warns on unclosed fence, formula, picture text; stray picture-text end; a closed fence holding a heading line |
+| `src/chunk/comments.rs` | `remove_comments`: one stack pass over the body (``` fences and `$$` formulas skipped). Each `<!--` pushes, each `-->` pops; a pop that empties the stack cuts from the bottom `<!--` to it, across lines and headings. A `<!--` never closed warns and stays; a cut that removes a heading line warns (`CommentSpansHeading`); a `-->` with nothing open stays as text |
+| `src/chunk/references.rs` | `is_references_heading` (References, Bibliography, Referências, Works Cited; numbering and `*`/`_` ignored); `drop_references` skips to the next heading of the same or higher level |
+| `src/chunk/pack.rs` | `pack_section`: greedy packing to `TARGET_CHARS`; one-paragraph overlap; formulas kept with the paragraph before; long paragraphs split by sentence, tables by row (header repeated), fences by line |
+| `src/chunk/sentences.rs` | `split_sentences`: `.`/`?`/`!` + space + capital, digit, `(` or `$`; not inside `$…$`, after an abbreviation, or after a list number |
 | `src/error.rs` | `AppError`: one variant per failure, user-facing messages |
 | `tests/cli.rs` | Runs the built binary: exit codes and stderr |
 
@@ -60,6 +68,13 @@ Citations (`citation::folder::read_citation`, not yet called by a command; ACSRC
 3. Per field (title, authors, year), the first source with a value wins. No title anywhere is `CitationError::NoTitle`.
 4. The folder is only read, never written.
 
+Passages (`chunk::split_passages`, not yet called by a command; ACSRCH-00005 will):
+
+1. `split_front_matter` cuts the YAML front matter; unclosed front matter is a warning and the whole text is body.
+2. `blocks::parse_sections` scans lines: ATX headings start sections; ``` fences, `$$` formulas and `|` tables become blocks; picture text and image lines are dropped; `comments::remove_comments` cuts `<!-- -->` comments (nested); styling HTML is stripped. Each problem is a `MarkdownWarning` with its 1-based line in the file.
+3. `references::drop_references` removes each References section up to the next heading of the same or higher level.
+4. `pack::pack_section` packs each section's blocks into passages up to `TARGET_CHARS`, numbered by `position` across the paper. Stored `text` is bare; `embedding_input` adds title and section only for the vector.
+
 ## Third-party wrappers
 
 Each third-party package is used only through its wrapper
@@ -78,6 +93,10 @@ Each third-party package is used only through its wrapper
 - `IF NOT EXISTS` keeps an old definition silently: changing a field type, the vector size or the analyzer needs an explicit migration (ACSRCH-00001 plan, Risks).
 - Endpoint `ws://127.0.0.1:8420` is a constant matching `scripts/start-db.sh`.
 - The `.env` path is baked in at build time; moving the repo needs a rebuild.
-- `citation` is not called yet: `#[allow(dead_code)]` on `mod citation` in `src/main.rs` until ACSRCH-00005.
+- `citation`, `chunk`, `spans` and `styling_html` are not called yet: `#[allow(dead_code)]` on them in `src/main.rs` until ACSRCH-00005.
+- `chunk` passages may exceed `TARGET_CHARS` when one unit cannot be cut: a sentence, a table row or a formula with its paragraph (57 of 18,543 on the thesis library, 2026-12-09; max 3,999 chars).
+- A stray ``` followed by a real fence pair pairs wrongly and can swallow headings until the next ```. The closed fence that holds a heading line warns (`FenceSpansHeading`); a bare `###` inside a real code fence warns too (6 in `self-refine…`, user kept them).
+- Inline code that breaks across a line does not protect a `<!--` inside it: a false `UnclosedComment` warning (text kept).
+- Two currency `$` in one paragraph pair up as math: fewer sentence split points, and styling tags between them stay.
 - Front matter authors without `;` are split on `,` and ` and `: a single `Last, First` becomes two names. No folder relies on it today (all with authors have a `.ris` or `.bib`).
 - `cargo test` needs `surreal` on `PATH` and a 16 MiB thread stack (`.cargo/config.toml`).

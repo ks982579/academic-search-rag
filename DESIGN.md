@@ -5,7 +5,7 @@
 > **Decided:** Rust CLI (§5) · SurrealDB server (§5) · Ollama `qwen3-embedding:8b` (§5) ·
 > hybrid search with RRF (§5) · one database per collection (§5)
 >
-> Last updated: 2026-12-08
+> Last updated: 2026-12-09
 
 What the project is for and the decisions that shape it. How the code is built is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -49,7 +49,7 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-08 | One SurrealDB database per collection | Thesis papers must not mix with the larger library | |
 | 2026-12-08 | Chunks: split at headings, ~1,500 chars, one-paragraph overlap; title + section prefixed | Carried from the researchinator plan | |
 | 2026-12-08 | Display formulas (`$$` blocks) never split, kept with the paragraph before. Long paragraphs split at sentence ends, never inside `$…$`. Tables split between rows, header repeated | No half formulas in a chunk. 1,866 `$$` blocks in 300 papers; 428 prose paragraphs and 298 tables over 1,500 chars | |
-| 2026-12-08 | Skip the References section: from its heading to the next heading of the same or higher level. No heading: references stay indexed for now | Reference titles match queries and add noise. 289 of 300 papers have the heading. Same-level stop keeps appendices | |
+| 2026-12-08 | Skip the References section: from its heading to the next heading of the same or higher level. No heading: references stay indexed for now | Reference titles match queries and add noise. 289 of 300 papers have the heading. Same-level stop keeps appendices headed at the References level or higher; on 2026-12-09 it drops ~40k chars of deeper-headed appendix in 7 of 294 files, where stopping at any heading would leak ~25k chars of references in 3 (user kept same-level) | ACSRCH-00003 |
 | 2026-12-08 | Server started by `scripts/start-db.sh`: `surrealkv://` storage, bound to `127.0.0.1:8420` | `rocksdb://` is deprecated in 4.0.2 (server log). Port 8000 is common; 8420 was free. Local only | |
 | 2026-12-08 | Credentials in `.env` (git-ignored) at the repo root: `SURREAL_USER`, `SURREAL_PASS`. The script exports them; `surreal start` reads them itself | SurrealDB's own variable names (`surreal start --help`). Environment keeps the password out of `ps` output. `surreal` creates the root user only on first start | |
 | 2026-12-08 | Bibliographic facts: any `*.ris` in the folder first, then `*.bib`, then the `paper.md` YAML front matter (`title`, `author`) | User's choice. 304 of 306 folders hold a `.ris` or `.bib`, 114 of them not named `citation.*`. All 306 `paper.md` have `title:`, 141 `author:`, none a year | |
@@ -62,6 +62,12 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-08 | Fields fall back one by one: each of title, authors, year comes from the first source that has it | User's choice. All sources in one folder describe the same paper | ACSRCH-00002 |
 | 2026-12-08 | Own RIS and front matter readers; `.bib` through the `biblatex` crate | No maintained small RIS crate; `serde_yaml` is deprecated and `serde_yml` unsound (RUSTSEC-2025-0068); `biblatex` decodes LaTeX escapes and name parts | ACSRCH-00002 |
 | 2026-12-08 | A bad citation file is a warning, not an error; only "no title from any source" fails | One broken export must not stop an index run. 1 real `.bib` fails to parse (`expected comma`), in a folder with a `.ris` | ACSRCH-00002 |
+| 2026-12-09 | Title and section go only into the embedding input (`title\nsection\n\ntext`); stored `text` is bare | User's choice. A title in `text` would make BM25 match the title on every passage of the paper | ACSRCH-00003 |
+| 2026-12-09 | Drop figure OCR text (`<!-- Start of picture text -->` … end) and image lines | User: "these are not words we want to match on". 2,154 blocks of OCR noise such as `Fear Hl<br>` | ACSRCH-00003 |
+| 2026-12-09 | Remove HTML styling tags (`br sup sub mark u b i em strong span p div font scp`) and comments outside code and math, with one cleaner shared by titles and passages; keep other tag-shaped text | User's choice. `<eos>`, SSML `<prosody>` and MathML `<mi>` appear in prose as subject matter; styling tags (`<br>` 56,274, `<sup>` 18,108) do not | ACSRCH-00003 |
+| 2026-12-09 | Malformed markdown (unclosed fence, `$$`, picture text, comment, front matter; stray picture end; a closed fence holding a heading line; a comment cut that removes a heading) is a warning with file line, not an error. `index` prints them (ACSRCH-00005) | User: a warning "for the user to review and potentially fix" the markdown file. Thesis library: 7 warnings in 303 files (1 real broken `<!--`; 6 bare `###` in prompt fences, kept by the user) | ACSRCH-00003 |
+| 2026-12-09 | `<!-- -->` comments nest: each `<!--` pushes, each `-->` pops; the outermost pair is cut whole, across lines. An unclosed `<!--` warns and its text stays | User: "requires a nesting rule … like a stack and we pop on the next `-->`". First-match would leave the outer tail and a stray `-->` | ACSRCH-00003 |
+| 2026-12-09 | Hand-written line scanner and sentence splitter; no markdown or segmentation crate | pulldown-cmark 0.13.6 splits a `$$` block holding a blank line; unicode-segmentation 1.14.0 splits after `Dr. ` and knows nothing of `$…$` | ACSRCH-00003 |
 
 ## 6. Open questions
 

@@ -92,7 +92,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
    ```
 
-5. Optional: check citation reading on a real library folder. Read-only; prints counts and the folders with gaps:
+5. Optional: check citation reading and passage splitting on a real library folder. Read-only; prints counts, the folders with gaps and each markdown warning (`<folder>/paper.md:<line>: <problem>`):
 
    ```bash
    ACSRCH_LIBRARY=<library folder> cargo test real_library -- --ignored --nocapture
