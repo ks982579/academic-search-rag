@@ -39,7 +39,7 @@ commits on main.
 
 - [ ] ACSRCH-00004
 	- Type: Task
-	- Status: Planned
+	- Status: In Progress
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like passages and questions turned into vectors by the local Ollama model, so search can match by meaning.
 	- Notes: On 2026-12-08 `ollama list` shows `qwen3-embedding:8b` (4.7 GB). DESIGN.md §5: Ollama `/api/embed`, 4096 dims; queries get the prefix `Instruct: …\nQuery:`, passages get none. Default URL `http://localhost:11434` (agreed 2026-12-08). Clear error if Ollama is down or the model is missing.
