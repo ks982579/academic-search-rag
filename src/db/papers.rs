@@ -8,8 +8,8 @@ use crate::collection::CollectionName;
 use crate::error::AppError;
 use crate::schema::NAMESPACE;
 
-use super::root_cause::{fail_on_root_cause, is_write_conflict};
-use super::{Database, translate_query_error};
+use super::Database;
+use super::root_cause::{fail_on_root_cause, should_retry};
 
 /// What the paper table holds for a folder; enough to decide whether it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +135,20 @@ DELETE passage WHERE paper = $id;
 DELETE $id;
 COMMIT TRANSACTION;";
 
-/// Seen on `mem://`, never on `ws://`; a conflict means another write got in first.
-const MAX_WRITE_ATTEMPTS: usize = 3;
+/// Runs a write, repeating it on a transaction conflict (see `should_retry`).
+async fn write_with_retry<Operation, Outcome>(operation: Operation) -> Result<(), surrealdb::Error>
+where
+    Operation: Fn() -> Outcome,
+    Outcome: Future<Output = Result<(), surrealdb::Error>>,
+{
+    let mut attempt: usize = 1;
+    loop {
+        match operation().await {
+            Err(error) if should_retry(attempt, &error) => attempt += 1,
+            outcome => return outcome,
+        }
+    }
+}
 
 impl Database {
     pub async fn use_collection(&self, collection: &CollectionName) -> Result<(), AppError> {
@@ -145,7 +157,7 @@ impl Database {
             .use_ns(NAMESPACE)
             .use_db(collection.as_str())
             .await
-            .map_err(translate_query_error)?;
+            .map_err(self.translator())?;
         Ok(())
     }
 
@@ -153,14 +165,14 @@ impl Database {
         self.client
             .use_ns(NAMESPACE)
             .await
-            .map_err(translate_query_error)?;
+            .map_err(self.translator())?;
         let response = self
             .client
             .query("INFO FOR NS")
             .await
-            .map_err(translate_query_error)?;
-        let mut response = fail_on_root_cause(response).map_err(translate_query_error)?;
-        let info: Option<NamespaceInfo> = response.take(0).map_err(translate_query_error)?;
+            .map_err(self.translator())?;
+        let mut response = fail_on_root_cause(response).map_err(self.translator())?;
+        let info: Option<NamespaceInfo> = response.take(0).map_err(self.translator())?;
         let databases = info.map(|info| info.databases).unwrap_or_default();
         Ok(databases.contains_key(collection.as_str()))
     }
@@ -170,8 +182,8 @@ impl Database {
             .client
             .query("SELECT folder, content_sha256 FROM paper")
             .await
-            .map_err(translate_query_error)?;
-        let rows: Vec<StoredPaperRow> = response.take(0).map_err(translate_query_error)?;
+            .map_err(self.translator())?;
+        let rows: Vec<StoredPaperRow> = response.take(0).map_err(self.translator())?;
         Ok(rows
             .into_iter()
             .map(|row| StoredPaper {
@@ -189,25 +201,24 @@ impl Database {
     ) -> Result<(), AppError> {
         let paper_row = PaperRow::from(paper);
         let passage_rows: Vec<PassageRow> = passages.iter().map(PassageRow::from).collect();
-        let mut attempt: usize = 1;
-        loop {
-            match self.replace_paper_once(&paper_row, &passage_rows).await {
-                Err(error) if attempt < MAX_WRITE_ATTEMPTS && is_write_conflict(&error) => {
-                    attempt += 1;
-                }
-                outcome => return outcome.map_err(translate_query_error),
-            }
-        }
+        write_with_retry(|| self.replace_paper_once(&paper_row, &passage_rows))
+            .await
+            .map_err(self.translator())
     }
 
     pub async fn remove_paper(&self, folder: &str) -> Result<(), AppError> {
+        write_with_retry(|| self.remove_paper_once(folder))
+            .await
+            .map_err(self.translator())
+    }
+
+    async fn remove_paper_once(&self, folder: &str) -> Result<(), surrealdb::Error> {
         let response = self
             .client
             .query(REMOVE_PAPER)
             .bind(("folder", folder.to_string()))
-            .await
-            .map_err(translate_query_error)?;
-        fail_on_root_cause(response).map_err(translate_query_error)?;
+            .await?;
+        fail_on_root_cause(response)?;
         Ok(())
     }
 
@@ -471,6 +482,67 @@ mod tests {
         assert!(database.collection_exists(&thesis()).await.unwrap());
         let other = CollectionName::parse("other").unwrap();
         assert!(!database.collection_exists(&other).await.unwrap());
+    }
+
+    fn conflict() -> surrealdb::Error {
+        surrealdb::Error::query(
+            "conflict".to_string(),
+            Some(surrealdb::types::QueryError::TransactionConflict),
+        )
+    }
+
+    #[tokio::test]
+    async fn conflicting_write_is_attempted_three_times_then_fails() {
+        let attempts = std::cell::Cell::new(0_usize);
+        let result = write_with_retry(|| {
+            attempts.set(attempts.get() + 1);
+            async { Err(conflict()) }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts.get(), 3);
+    }
+
+    #[tokio::test]
+    async fn write_succeeds_when_a_retry_gets_through() {
+        let attempts = std::cell::Cell::new(0_usize);
+        let result = write_with_retry(|| {
+            attempts.set(attempts.get() + 1);
+            let outcome = if attempts.get() < 2 {
+                Err(conflict())
+            } else {
+                Ok(())
+            };
+            async move { outcome }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(attempts.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn other_errors_are_not_retried() {
+        let attempts = std::cell::Cell::new(0_usize);
+        let result = write_with_retry(|| {
+            attempts.set(attempts.get() + 1);
+            async { Err(surrealdb::Error::internal("boom".to_string())) }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn connection_lost_mid_run_reports_unreachable() {
+        let server = TestServer::start("t", "t");
+        let database = ready_database(&server).await;
+        let endpoint: String = server.endpoint();
+        drop(server);
+        let lost_paper: PaperRecord = paper(FOLDER, "h1");
+        let write = database.replace_paper(&lost_paper, &[]);
+        let result = tokio::time::timeout(Duration::from_secs(20), write).await;
+        let error: AppError = result.expect("must fail, not hang").unwrap_err();
+        assert_eq!(error, AppError::DatabaseUnreachable { endpoint });
     }
 
     #[tokio::test]

@@ -28,6 +28,14 @@ pub fn is_write_conflict(error: &surrealdb::Error) -> bool {
     matches!(error.query_details(), Some(QueryError::TransactionConflict))
 }
 
+/// A write conflict is retried until `MAX_WRITE_ATTEMPTS` attempts have been made.
+pub fn should_retry(attempt: usize, error: &surrealdb::Error) -> bool {
+    attempt < MAX_WRITE_ATTEMPTS && is_write_conflict(error)
+}
+
+/// Seen on `mem://`, never on `ws://`; a conflict means another write got in first.
+pub const MAX_WRITE_ATTEMPTS: usize = 3;
+
 /// Unlike `IndexedResults::check`, names the cause, not "not executed due to a failed
 /// transaction".
 pub fn fail_on_root_cause(
@@ -74,6 +82,16 @@ mod tests {
     #[test]
     fn no_errors_means_no_root_cause() {
         assert!(pick_root_cause(HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn a_conflict_is_retried_until_the_attempt_limit() {
+        let conflict = query_error("conflict", QueryError::TransactionConflict);
+        assert!(should_retry(1, &conflict));
+        assert!(should_retry(MAX_WRITE_ATTEMPTS - 1, &conflict));
+        assert!(!should_retry(MAX_WRITE_ATTEMPTS, &conflict));
+        let other = surrealdb::Error::internal("boom".to_string());
+        assert!(!should_retry(1, &other));
     }
 
     #[test]

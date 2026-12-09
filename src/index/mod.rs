@@ -13,6 +13,7 @@ mod walk;
 
 pub use report::{IndexReport, summary_line};
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::chunk::{Chunks, embedding_input, split_passages};
@@ -21,6 +22,7 @@ use crate::config::{CredentialSource, Credentials, load_credentials};
 use crate::db::{CONNECT_TIMEOUT, Database, PaperRecord, PassageRecord, StoredPaper};
 use crate::embed::Embedder;
 use crate::error::AppError;
+use crate::schema::ensure_collection_schema;
 use paper::{Inspected, PaperError, build_records, classify_embed_error, inspect_paper};
 use plan::{Fingerprinted, Plan, check_library_matches, make_plan};
 use report::{citation_warning_line, failure_line, indexed_line, markdown_warning_line};
@@ -53,6 +55,8 @@ pub async fn run_index(
             name: collection.as_str().to_string(),
         });
     }
+    // `init` may predate a schema addition; every definition is IF NOT EXISTS.
+    ensure_collection_schema(&database, &collection).await?;
     database.use_collection(&collection).await?;
     let stored: Vec<StoredPaper> = database.list_papers().await?;
     let walked: Vec<PaperFolder> = find_paper_folders(&canonical_library)?;
@@ -66,11 +70,34 @@ pub async fn run_index(
     index_papers(&database, &embedder, &stored, &walked, emit).await
 }
 
+/// What main prints on stdout, and the failure it exits with, if any.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IndexOutcome {
+    pub summary: String,
+    pub failure: Option<AppError>,
+}
+
+/// Papers that failed make the run fail, but the summary is still shown.
+pub fn outcome_of(report: &IndexReport) -> IndexOutcome {
+    IndexOutcome {
+        summary: summary_line(report),
+        failure: (report.failed > 0).then_some(AppError::PapersFailed {
+            count: report.failed,
+        }),
+    }
+}
+
 fn canonical_directory(path: &Path) -> Result<PathBuf, AppError> {
     let not_found = || AppError::LibraryNotFound {
         path: path.to_path_buf(),
     };
-    let canonical: PathBuf = path.canonicalize().map_err(|_| not_found())?;
+    let canonical: PathBuf = path.canonicalize().map_err(|error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => not_found(),
+        _ => AppError::LibraryUnreadable {
+            path: path.to_path_buf(),
+            reason: error.to_string(),
+        },
+    })?;
     if canonical.is_dir() {
         Ok(canonical)
     } else {
@@ -87,7 +114,7 @@ struct Candidate<'a> {
 
 /// The core of `index`, after the input checks. `walked` is every paper folder to
 /// consider: a test may hand in a subset.
-pub async fn index_papers(
+async fn index_papers(
     database: &Database,
     embedder: &Embedder,
     stored: &[StoredPaper],
@@ -197,7 +224,7 @@ async fn index_paper(
 
 #[cfg(test)]
 mod tests {
-    use super::test_library::TestLibrary;
+    use super::test_library::{TestLibrary, deny_access};
     use super::*;
     use crate::db::test_server::TestServer;
     use crate::embed::stub_server::{Canned, StubOllama, unused_endpoint};
@@ -285,6 +312,22 @@ mod tests {
             let mut papers = database.list_papers().await.unwrap();
             papers.sort_by(|left, right| left.folder.cmp(&right.folder));
             papers
+        }
+
+        async fn open_root(&self) -> Database {
+            let credentials = Credentials {
+                username: "t".to_string(),
+                password: "t".to_string(),
+            };
+            let source = CredentialSource::ProcessEnvironment;
+            Database::connect(
+                &self.server.endpoint(),
+                &credentials,
+                &source,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap()
         }
 
         async fn open_thesis(&self) -> Database {
@@ -546,6 +589,128 @@ mod tests {
         assert_eq!(report.new, 1);
         assert_eq!(setup.stored().await.len(), 1);
         assert!(stub.request_bodies().is_empty());
+    }
+
+    #[tokio::test]
+    async fn indexed_folder_that_becomes_unreadable_fails_and_is_not_removed() {
+        let setup = Setup::initialised().await;
+        let library = two_paper_library();
+        let stub = stub_for_one_passage_papers();
+        setup.index(library.path(), &stub.endpoint).await.0.unwrap();
+        let Some(_guard) = deny_access(&library.path().join("a")) else {
+            return;
+        };
+        let (result, lines) = setup.index(library.path(), &stub.endpoint).await;
+        let report = result.unwrap();
+        assert_eq!((report.failed, report.removed, report.unchanged), (1, 0, 1));
+        assert!(
+            lines.iter().any(|line| line.starts_with("a: ")),
+            "{lines:?}"
+        );
+        assert_eq!(setup.stored().await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn folder_name_that_is_not_utf8_is_indexed_and_then_unchanged() {
+        let setup = Setup::initialised().await;
+        let library = TestLibrary::new();
+        library.add_paper_with_name_bytes(b"caf\xff", "---\ntitle: T\n---\n# Intro\n\nText.\n");
+        let stub = stub_for_one_passage_papers();
+        let first = setup.index(library.path(), &stub.endpoint).await.0.unwrap();
+        assert_eq!((first.new, first.failed), (1, 0));
+        let second = setup.index(library.path(), &stub.endpoint).await.0.unwrap();
+        assert_eq!((second.unchanged, second.removed), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn the_same_library_through_a_symlink_or_trailing_slash_is_the_same_library() {
+        let setup = Setup::initialised().await;
+        let library = two_paper_library();
+        let stub = stub_for_one_passage_papers();
+        setup.index(library.path(), &stub.endpoint).await.0.unwrap();
+        let aliases = TestLibrary::new();
+        let link: PathBuf = aliases.path().join("link");
+        std::os::unix::fs::symlink(library.path(), &link).unwrap();
+        let slashed: PathBuf = PathBuf::from(format!("{}/", library.path().display()));
+        for alias in [link, slashed] {
+            let (result, _) = setup.index(&alias, &stub.endpoint).await;
+            let report = result.unwrap();
+            assert_eq!((report.unchanged, report.removed, report.failed), (2, 0, 0));
+        }
+        assert_eq!(stub.request_bodies().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn index_adds_schema_definitions_an_older_init_lacked() {
+        let server = TestServer::start("t", "t");
+        let old_schema: String = crate::schema::schema_script(
+            &crate::collection::CollectionName::parse("thesis").unwrap(),
+        )
+        .lines()
+        .filter(|line| !line.contains("passage_paper"))
+        .collect::<Vec<&str>>()
+        .join("\n");
+        let setup = Setup { server };
+        setup
+            .open_root()
+            .await
+            .run_script(&old_schema)
+            .await
+            .unwrap();
+        let before: String = setup
+            .open_thesis()
+            .await
+            .query_text("INFO FOR TABLE passage")
+            .await
+            .unwrap();
+        assert!(!before.contains("passage_paper"), "{before}");
+        let library = two_paper_library();
+        let stub = stub_for_one_passage_papers();
+        setup.index(library.path(), &stub.endpoint).await.0.unwrap();
+        let after: String = setup
+            .open_thesis()
+            .await
+            .query_text("INFO FOR TABLE passage")
+            .await
+            .unwrap();
+        assert!(after.contains("passage_paper"), "{after}");
+    }
+
+    #[test]
+    fn failed_papers_give_summary_and_a_failure_to_exit_with() {
+        let report = IndexReport {
+            new: 1,
+            failed: 2,
+            ..IndexReport::default()
+        };
+        let outcome: IndexOutcome = outcome_of(&report);
+        assert_eq!(outcome.summary, summary_line(&report));
+        assert_eq!(outcome.failure, Some(AppError::PapersFailed { count: 2 }));
+    }
+
+    #[test]
+    fn a_clean_run_has_no_failure() {
+        let outcome: IndexOutcome = outcome_of(&IndexReport {
+            new: 3,
+            ..IndexReport::default()
+        });
+        assert_eq!(outcome.failure, None);
+    }
+
+    #[test]
+    fn library_that_cannot_be_read_is_not_reported_as_missing() {
+        let parent = TestLibrary::new();
+        parent.add_paper("locked", "x");
+        let library: PathBuf = parent.path().join("locked/inner");
+        let Some(_guard) = deny_access(&parent.path().join("locked")) else {
+            return;
+        };
+        let error: AppError = canonical_directory(&library).unwrap_err();
+        assert!(
+            matches!(error, AppError::LibraryUnreadable { .. }),
+            "{error}"
+        );
+        assert!(error.to_string().contains("denied"), "{error}");
     }
 
     // Bad input fails before any embedding: each case ends with 0 stub requests.

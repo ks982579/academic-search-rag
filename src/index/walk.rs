@@ -1,5 +1,6 @@
 //! Finds the paper folders of a library: direct children holding a `paper.md`.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
@@ -24,13 +25,11 @@ pub fn find_paper_folders(canonical_library: &Path) -> Result<Vec<PaperFolder>, 
     };
     let mut folders: Vec<PaperFolder> = Vec::new();
     for entry in std::fs::read_dir(canonical_library).map_err(unreadable)? {
-        let name: String = entry
-            .map_err(unreadable)?
-            .file_name()
-            .to_string_lossy()
-            .into_owned();
-        let path: PathBuf = canonical_library.join(&name);
-        if !name.starts_with('.') && path.join(PAPER_FILE_NAME).is_file() {
+        let entry = entry.map_err(unreadable)?;
+        // The real path, not the lossy name: a non-UTF-8 name must still open.
+        let path: PathBuf = entry.path();
+        let name: String = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') && may_hold_paper(&path) {
             folders.push(PaperFolder { name, path });
         }
     }
@@ -38,11 +37,23 @@ pub fn find_paper_folders(canonical_library: &Path) -> Result<Vec<PaperFolder>, 
     Ok(folders)
 }
 
+/// Only a clear "no such file" skips a folder. Any other failure (permission denied)
+/// keeps it, so inspection reports the reason instead of the paper being removed.
+fn may_hold_paper(folder: &Path) -> bool {
+    match std::fs::metadata(folder.join(PAPER_FILE_NAME)) {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) => !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::citation::test_folder::TestFolder;
+    use crate::index::test_library::deny_access;
+    use std::ffi::OsStr;
     use std::fs;
+    use std::os::unix::ffi::OsStrExt;
 
     fn write(root: &TestFolder, relative: &str, content: &str) {
         let path: PathBuf = root.path().join(relative);
@@ -67,6 +78,32 @@ mod tests {
         let names: Vec<&str> = found.iter().map(|folder| folder.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(found[0].path, library.path().join("a"));
+    }
+
+    #[test]
+    fn folder_that_cannot_be_inspected_stays_in_the_list() {
+        let library = TestFolder::new();
+        write(&library, "a/paper.md", "x");
+        write(&library, "b/paper.md", "x");
+        let Some(_guard) = deny_access(&library.path().join("a")) else {
+            return;
+        };
+        let found: Vec<PaperFolder> = find_paper_folders(library.path()).unwrap();
+        let names: Vec<&str> = found.iter().map(|folder| folder.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn folder_name_that_is_not_utf8_is_found_by_its_real_path() {
+        let library = TestFolder::new();
+        let name: &[u8] = b"caf\xff";
+        let folder: PathBuf = library.path().join(OsStr::from_bytes(name));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("paper.md"), "x").unwrap();
+        let found: Vec<PaperFolder> = find_paper_folders(library.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, folder);
+        assert!(found[0].path.join("paper.md").is_file());
     }
 
     #[test]

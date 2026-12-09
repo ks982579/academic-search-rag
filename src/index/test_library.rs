@@ -1,9 +1,36 @@
 //! Test only: a throwaway library of paper folders.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::citation::test_folder::TestFolder;
+
+/// Restores the folder's permissions on drop so the temp directory can be removed.
+pub struct AccessGuard {
+    path: PathBuf,
+}
+
+impl Drop for AccessGuard {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Removes all access to `path`. `None` when that has no effect (running as root).
+pub fn deny_access(path: &Path) -> Option<AccessGuard> {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    let guard = AccessGuard {
+        path: path.to_path_buf(),
+    };
+    if fs::read_dir(path).is_ok() {
+        println!("skipped: permissions do not restrict this user (root?)");
+        return None;
+    }
+    Some(guard)
+}
 
 pub struct TestLibrary {
     root: TestFolder,
@@ -34,6 +61,13 @@ impl TestLibrary {
         let folder: PathBuf = self.path().join(name);
         fs::create_dir_all(&folder).expect("create paper folder");
         fs::write(folder.join(file_name), content).expect("write paper file");
+    }
+
+    /// A paper folder whose name is raw bytes, which need not be UTF-8.
+    pub fn add_paper_with_name_bytes(&self, name: &[u8], markdown: &str) {
+        let folder: PathBuf = self.path().join(OsStr::from_bytes(name));
+        fs::create_dir_all(&folder).expect("create paper folder");
+        fs::write(folder.join("paper.md"), markdown).expect("write paper.md");
     }
 
     pub fn remove_folder(&self, name: &str) {

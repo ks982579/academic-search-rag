@@ -67,12 +67,12 @@ async fn run_index_command(library: &Path, collection: &str) -> Result<String, e
         &mut |line| eprintln!("{line}"),
     )
     .await?;
-    let summary: String = index::summary_line(&report);
-    if report.failed > 0 {
-        println!("{summary}");
-        return Err(error::AppError::PapersFailed {
-            count: report.failed,
-        });
+    let outcome: index::IndexOutcome = index::outcome_of(&report);
+    match outcome.failure {
+        None => Ok(outcome.summary),
+        Some(failure) => {
+            println!("{}", outcome.summary);
+            Err(failure)
+        }
     }
-    Ok(summary)
 }
