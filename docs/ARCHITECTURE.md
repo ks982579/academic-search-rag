@@ -44,7 +44,7 @@ flowchart LR
 | `src/citation/test_folder.rs` | Test only: temporary paper folder |
 | `src/chunk/mod.rs` | `split_passages(markdown)` → `Chunks { passages, warnings }`; `Passage { section, text, position }`; `embedding_input(title, passage)`; `TARGET_CHARS` = 1,500; `MarkdownWarning`, `WarningKind` |
 | `src/chunk/blocks.rs` | Line scanner: sections at ATX headings; blocks `Paragraph`, `Formula` (`$$` lines), `Table` (`\|` lines), `Fence` (```). Drops picture text and image lines (a caption after an image stays paragraph text). Warns on unclosed fence, formula, picture text; stray picture-text end; a closed fence holding a heading line |
-| `src/chunk/comments.rs` | `remove_comments`: one stack pass over the body (fences skipped). Each `<!--` pushes, each `-->` pops; a pop that empties the stack cuts from the bottom `<!--` to it, across lines and headings. A `<!--` never closed warns and stays; a `-->` with nothing open stays as text |
+| `src/chunk/comments.rs` | `remove_comments`: one stack pass over the body (``` fences and `$$` formulas skipped). Each `<!--` pushes, each `-->` pops; a pop that empties the stack cuts from the bottom `<!--` to it, across lines and headings. A `<!--` never closed warns and stays; a cut that removes a heading line warns (`CommentSpansHeading`); a `-->` with nothing open stays as text |
 | `src/chunk/references.rs` | `is_references_heading` (References, Bibliography, Referências, Works Cited; numbering and `*`/`_` ignored); `drop_references` skips to the next heading of the same or higher level |
 | `src/chunk/pack.rs` | `pack_section`: greedy packing to `TARGET_CHARS`; one-paragraph overlap; formulas kept with the paragraph before; long paragraphs split by sentence, tables by row (header repeated), fences by line |
 | `src/chunk/sentences.rs` | `split_sentences`: `.`/`?`/`!` + space + capital, digit, `(` or `$`; not inside `$…$`, after an abbreviation, or after a list number |
@@ -96,6 +96,7 @@ Each third-party package is used only through its wrapper
 - `citation`, `chunk`, `spans` and `styling_html` are not called yet: `#[allow(dead_code)]` on them in `src/main.rs` until ACSRCH-00005.
 - `chunk` passages may exceed `TARGET_CHARS` when one unit cannot be cut: a sentence, a table row or a formula with its paragraph (57 of 18,543 on the thesis library, 2026-12-09; max 3,999 chars).
 - A stray ``` followed by a real fence pair pairs wrongly and can swallow headings until the next ```. The closed fence that holds a heading line warns (`FenceSpansHeading`); a bare `###` inside a real code fence warns too (6 in `self-refine…`, user kept them).
+- Inline code that breaks across a line does not protect a `<!--` inside it: a false `UnclosedComment` warning (text kept).
 - Two currency `$` in one paragraph pair up as math: fewer sentence split points, and styling tags between them stay.
 - Front matter authors without `;` are split on `,` and ` and `: a single `Last, First` becomes two names. No folder relies on it today (all with authors have a `.ris` or `.bib`).
 - `cargo test` needs `surreal` on `PATH` and a 16 MiB thread stack (`.cargo/config.toml`).
