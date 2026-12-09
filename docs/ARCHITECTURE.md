@@ -48,6 +48,9 @@ flowchart LR
 | `src/chunk/references.rs` | `is_references_heading` (References, Bibliography, Referências, Works Cited; numbering and `*`/`_` ignored); `drop_references` skips to the next heading of the same or higher level |
 | `src/chunk/pack.rs` | `pack_section`: greedy packing to `TARGET_CHARS`; one-paragraph overlap; formulas kept with the paragraph before; long paragraphs split by sentence, tables by row (header repeated), fences by line |
 | `src/chunk/sentences.rs` | `split_sentences`: `.`/`?`/`!` + space + capital, digit, `(` or `$`; not inside `$…$`, after an abbreviation, or after a list number |
+| `src/embed/mod.rs` | `Embedder`: `embed_passages` (batches of `BATCH_SIZE` = 16, input order kept), `embed_query` (`Instruct: {QUERY_TASK}\nQuery:{question}`); shape check against `EMBEDDING_DIMENSIONS`; finds the too-long input by re-sending one at a time. `ENDPOINT` `http://127.0.0.1:11434`, `MODEL`, `CONTEXT_TOKENS` 8,192, `REQUEST_TIMEOUT` 120 s |
+| `src/embed/ollama.rs` | `OllamaClient` facade over `reqwest`: one `/api/embed` request (`truncate: false`, `num_ctx`), no proxy, `CONNECT_TIMEOUT` 5 s. Maps refused or connect timeout → unreachable; request timeout; 404 with Ollama's `not found` JSON → model missing; 400 context overflow → `EmbedReply::InputTooLong`; other status → failed |
+| `src/embed/stub_server.rs` | Test only: canned-reply HTTP server on a free port; records request bodies |
 | `src/error.rs` | `AppError`: one variant per failure, user-facing messages |
 | `tests/cli.rs` | Runs the built binary: exit codes and stderr |
 
@@ -75,6 +78,13 @@ Passages (`chunk::split_passages`, not yet called by a command; ACSRCH-00005 wil
 3. `references::drop_references` removes each References section up to the next heading of the same or higher level.
 4. `pack::pack_section` packs each section's blocks into passages up to `TARGET_CHARS`, numbered by `position` across the paper. Stored `text` is bare; `embedding_input` adds title and section only for the vector.
 
+Vectors (`embed::Embedder`, not yet called by a command; ACSRCH-00005 and ACSRCH-00006 will):
+
+1. `embed_passages` takes `embedding_input` strings; `embed_query` adds the instruction prefix to a question.
+2. Inputs go to Ollama in batches of 16 with `truncate: false` and `num_ctx` 8,192. Ollama's own default (4,096, silent truncation) is never used.
+3. A batch refused as too long is re-sent one input at a time; the first refused input becomes `EmbeddingInputTooLong { index, chars }`, `index` counted over the whole call.
+4. Each reply must hold one vector per input, each `EMBEDDING_DIMENSIONS` long; otherwise `EmbeddingShape`. Vectors are used as Ollama returns them (already unit length).
+
 ## Third-party wrappers
 
 Each third-party package is used only through its wrapper
@@ -85,6 +95,8 @@ Each third-party package is used only through its wrapper
 | `surrealdb` 4.0.2 (`protocol-ws`; `kv-mem` in tests) | `src/db/mod.rs` | `Database::connect`, `run_script` |
 | `biblatex` 0.12 | `src/citation/bibtex.rs` | `parse_bibtex` → `CitationFields` |
 | `clap` 4 | `src/cli.rs` | `parse_command` → `Command` |
+| `reqwest` 0.13 (no default features, `json`; plain HTTP, no TLS) | `src/embed/ollama.rs` | `OllamaClient::embed` → `EmbedReply` |
+| `serde` 1 (derive), `serde_json` 1 | `src/embed/ollama.rs` (stub tests in `src/embed/` build JSON too) | Ollama request and reply bodies |
 | `thiserror` 2 | none (derive macro only, no runtime API) | `AppError` messages |
 | `tokio` 1 | none (runtime, platform) | `#[tokio::main]`, `time::timeout` |
 
@@ -93,7 +105,11 @@ Each third-party package is used only through its wrapper
 - `IF NOT EXISTS` keeps an old definition silently: changing a field type, the vector size or the analyzer needs an explicit migration (ACSRCH-00001 plan, Risks).
 - Endpoint `ws://127.0.0.1:8420` is a constant matching `scripts/start-db.sh`.
 - The `.env` path is baked in at build time; moving the repo needs a rebuild.
-- `citation`, `chunk`, `spans` and `styling_html` are not called yet: `#[allow(dead_code)]` on them in `src/main.rs` until ACSRCH-00005.
+- `citation`, `chunk`, `embed`, `spans` and `styling_html` are not called yet: `#[allow(dead_code)]` on them in `src/main.rs` until ACSRCH-00005.
+- Ollama address `http://127.0.0.1:11434` is a constant (`embed::ENDPOINT`); ACSRCH-00012 makes it configurable.
+- Text is not Unicode-normalised (NFC) before embedding. Ollama issue #20191 (open 2026-12-05): non-NFC accented or Indic text embeds differently from the reference tokenizer. Queries and passages go through the same path.
+- The connect-timeout test fills a never-accepting listener's queue; it relies on Linux dropping SYNs when the queue is full.
+- A too-long question reports `index: 0` and counts the instruction prefix in `chars`; ACSRCH-00006 words that error for search.
 - `chunk` passages may exceed `TARGET_CHARS` when one unit cannot be cut: a sentence, a table row or a formula with its paragraph (57 of 18,543 on the thesis library, 2026-12-09; max 3,999 chars).
 - A stray ``` followed by a real fence pair pairs wrongly and can swallow headings until the next ```. The closed fence that holds a heading line warns (`FenceSpansHeading`); a bare `###` inside a real code fence warns too (6 in `self-refine…`, user kept them).
 - Inline code that breaks across a line does not protect a `<!--` inside it: a false `UnclosedComment` warning (text kept).

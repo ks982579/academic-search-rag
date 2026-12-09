@@ -8,6 +8,9 @@ version = "0.3.0"
 dependencies = [
  "biblatex",
  "clap",
+ "reqwest",
+ "serde",
+ "serde_json",
  "surrealdb",
  "thiserror 2.0.21",
  "tokio",
@@ -3427,6 +3430,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
