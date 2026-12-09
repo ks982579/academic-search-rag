@@ -241,7 +241,7 @@ impl Database {
     }
 
     #[cfg(test)]
-    async fn read_passages(&self, folder: &str) -> Vec<PassageRecord> {
+    pub(crate) async fn read_passages(&self, folder: &str) -> Vec<PassageRecord> {
         let query = "SELECT section, text, position, embedding FROM passage \
             WHERE paper = type::record('paper', $folder) ORDER BY position";
         let mut response = self

@@ -58,6 +58,36 @@ pub enum AppError {
     #[error("Ollama embedding failed with status {status}: {message}")]
     EmbeddingFailed { status: u16, message: String },
 
+    #[error("Library folder {} does not exist or is not a directory.", path.display())]
+    LibraryNotFound { path: PathBuf },
+
+    #[error("Cannot read library folder {}: {reason}", path.display())]
+    LibraryUnreadable { path: PathBuf, reason: String },
+
+    #[error(
+        "No paper folders in {}. A paper folder is a direct child holding a paper.md; \
+         nothing was changed.",
+        path.display()
+    )]
+    NoPaperFolders { path: PathBuf },
+
+    #[error("Collection '{name}' does not exist. Run init --collection {name} first.")]
+    CollectionMissing { name: String },
+
+    #[error(
+        "Collection '{collection}' holds papers from {}; you gave {}. Use a new collection.",
+        stored.display(),
+        given.display()
+    )]
+    LibraryMismatch {
+        collection: String,
+        stored: PathBuf,
+        given: PathBuf,
+    },
+
+    #[error("{count} paper(s) could not be indexed; see the lines above.")]
+    PapersFailed { count: usize },
+
     #[error("Ollama returned {got} {what}, expected {expected}.")]
     EmbeddingShape {
         what: &'static str,

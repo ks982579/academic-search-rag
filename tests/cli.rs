@@ -22,6 +22,48 @@ fn invalid_collection_name_exits_1_and_states_the_rule() {
 }
 
 #[test]
+fn index_with_invalid_collection_name_exits_1_and_states_the_rule() {
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .args([
+            "index",
+            "/nonexistent/acsrch/library",
+            "--collection",
+            "Bad Name",
+        ])
+        .output()
+        .expect("run academia_search");
+    let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("[a-z][a-z0-9_]{0,63}"), "{stderr}");
+}
+
+// A missing library fails before any connection, so this never reaches port 8420.
+#[test]
+fn index_with_missing_library_exits_1_and_names_it() {
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .args([
+            "index",
+            "/nonexistent/acsrch/library",
+            "--collection",
+            "thesis",
+        ])
+        .output()
+        .expect("run academia_search");
+    let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("/nonexistent/acsrch/library"), "{stderr}");
+}
+
+#[test]
+fn index_without_collection_is_a_usage_error_with_exit_2() {
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .args(["index", "/some/library"])
+        .output()
+        .expect("run academia_search");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
 fn missing_collection_is_a_clap_usage_error_with_exit_2() {
     let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
         .arg("init")

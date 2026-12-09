@@ -1,26 +1,19 @@
-mod cli;
-// Used from ACSRCH-00005 (index); remove then.
-#[allow(dead_code)]
-mod citation;
-// Used from ACSRCH-00005 (index); remove then.
-#[allow(dead_code)]
 mod chunk;
+mod citation;
+mod cli;
 mod collection;
 mod config;
 mod db;
-// Used from ACSRCH-00005 (index); remove then.
-#[allow(dead_code)]
 mod embed;
 mod error;
+mod fingerprint;
+mod index;
 mod init;
 mod schema;
-// Used from ACSRCH-00005 (index) through citation and chunk; remove then.
-#[allow(dead_code)]
 mod spans;
-// Used from ACSRCH-00005 (index) through citation and chunk; remove then.
-#[allow(dead_code)]
 mod styling_html;
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use cli::Command;
@@ -43,6 +36,10 @@ async fn main() -> ExitCode {
 
 async fn run(command: Command) -> Result<String, error::AppError> {
     match command {
+        Command::Index {
+            library,
+            collection,
+        } => run_index_command(&library, &collection).await,
         Command::Init { collection } => {
             let read_env = |name: &str| std::env::var(name).ok();
             let env_file_path = config::default_env_file_path();
@@ -51,4 +48,31 @@ async fn run(command: Command) -> Result<String, error::AppError> {
             Ok(format!("Collection '{}' is ready.", created.as_str()))
         }
     }
+}
+
+/// Prints the summary itself on failure, so it appears before the error line.
+async fn run_index_command(library: &Path, collection: &str) -> Result<String, error::AppError> {
+    let endpoints = index::Endpoints {
+        database: db::ENDPOINT,
+        ollama: embed::ENDPOINT,
+    };
+    let read_env = |name: &str| std::env::var(name).ok();
+    let env_file_path = config::default_env_file_path();
+    let report = index::run_index(
+        library,
+        collection,
+        &endpoints,
+        read_env,
+        &env_file_path,
+        &mut |line| eprintln!("{line}"),
+    )
+    .await?;
+    let summary: String = index::summary_line(&report);
+    if report.failed > 0 {
+        println!("{summary}");
+        return Err(error::AppError::PapersFailed {
+            count: report.failed,
+        });
+    }
+    Ok(summary)
 }

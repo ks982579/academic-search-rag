@@ -1,14 +1,10 @@
 //! The only module that imports `surrealdb`. Speaks `AppError` and plain strings.
 
-// Used by index (ACSRCH-00005 WP2); remove then.
-#[allow(dead_code)]
 mod papers;
 mod root_cause;
 #[cfg(test)]
 pub mod test_server;
 
-// Used by index (ACSRCH-00005 WP2); remove then.
-#[allow(unused_imports)]
 pub use papers::{PaperRecord, PassageRecord, StoredPaper};
 
 use std::time::Duration;

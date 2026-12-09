@@ -137,6 +137,8 @@ pub fn embedding_input(title: &str, passage: &Passage) -> String {
 }
 
 /// Sections of a paper's body: no front matter, no References sections.
+// Only the tests inspect sections; `split_passages` is the production entry.
+#[cfg(test)]
 pub fn split_sections(markdown: &str) -> Vec<Section> {
     read_sections(markdown).0
 }

@@ -10,7 +10,7 @@ pub mod folder;
 pub mod front_matter;
 pub mod ris;
 #[cfg(test)]
-mod test_folder;
+pub mod test_folder;
 
 /// What one source file says about a paper. A field the source lacks stays empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
