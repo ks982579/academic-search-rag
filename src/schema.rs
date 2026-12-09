@@ -59,6 +59,7 @@ mod tests {
         let info: String = passage_info(&database).await;
         assert!(info.contains("passage_text_bm25"), "{info}");
         assert!(info.contains("passage_embedding_hnsw"), "{info}");
+        assert!(info.contains("passage_paper"), "{info}");
         assert!(info.contains("array<float, 4096>"), "{info}");
         for stored_definition in ["FULLTEXT", "BM25", "HNSW", "DIST COSINE"] {
             assert!(

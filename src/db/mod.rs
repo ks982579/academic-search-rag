@@ -1,7 +1,15 @@
 //! The only module that imports `surrealdb`. Speaks `AppError` and plain strings.
 
+// Used by index (ACSRCH-00005 WP2); remove then.
+#[allow(dead_code)]
+mod papers;
+mod root_cause;
 #[cfg(test)]
 pub mod test_server;
+
+// Used by index (ACSRCH-00005 WP2); remove then.
+#[allow(unused_imports)]
+pub use papers::{PaperRecord, PassageRecord, StoredPaper};
 
 use std::time::Duration;
 
@@ -12,6 +20,8 @@ use surrealdb::types::NotAllowedError;
 
 use crate::config::{CredentialSource, Credentials};
 use crate::error::AppError;
+
+use root_cause::fail_on_root_cause;
 
 /// Matches the bind address in `scripts/start-db.sh`.
 pub const ENDPOINT: &str = "ws://127.0.0.1:8420";
@@ -59,13 +69,13 @@ impl Database {
 
     /// Runs a multi-statement script; any failed statement is an error.
     pub async fn run_script(&self, script: &str) -> Result<(), AppError> {
-        // Without `check()` a failed statement is silently ignored.
+        // Without a check a failed statement is silently ignored.
         let response = self
             .client
             .query(script)
             .await
             .map_err(translate_query_error)?;
-        response.check().map_err(translate_query_error)?;
+        fail_on_root_cause(response).map_err(translate_query_error)?;
         Ok(())
     }
 
