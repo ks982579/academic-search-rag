@@ -49,8 +49,6 @@ pub enum AppError {
     #[error("Ollama has no model {model}. Pull it with ollama pull {model}.")]
     EmbeddingModelMissing { model: String },
 
-    // Built by `Embedder` (ACSRCH-00004 WP2); remove the allow then.
-    #[allow(dead_code)]
     #[error(
         "Input {index} is {chars} characters, more than the embedding model can read. \
          It was not truncated."
@@ -59,6 +57,13 @@ pub enum AppError {
 
     #[error("Ollama embedding failed with status {status}: {message}")]
     EmbeddingFailed { status: u16, message: String },
+
+    #[error("Ollama returned {got} {what}, expected {expected}.")]
+    EmbeddingShape {
+        what: &'static str,
+        expected: usize,
+        got: usize,
+    },
 }
 
 #[cfg(test)]
