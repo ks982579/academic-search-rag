@@ -76,6 +76,7 @@ pub enum WarningKind {
     UnclosedComment,
     UnclosedFrontMatter,
     FenceSpansHeading,
+    CommentSpansHeading,
 }
 
 impl std::fmt::Display for WarningKind {
@@ -87,6 +88,9 @@ impl std::fmt::Display for WarningKind {
             WarningKind::StrayPictureTextEnd => "picture text ends but never started",
             WarningKind::UnclosedComment => "unclosed <!-- comment",
             WarningKind::UnclosedFrontMatter => "front matter opened by --- but never closed",
+            WarningKind::CommentSpansHeading => {
+                "<!-- comment removes a heading line; check for a stray <!--"
+            }
             WarningKind::FenceSpansHeading => {
                 "``` fence contains a heading line; check for a stray ```"
             }
@@ -494,6 +498,14 @@ mod tests {
             Block::Paragraph(text) | Block::Formula(text) | Block::Fence(text) => text.clone(),
             Block::Table(rows) => rows.join("\n"),
         }
+    }
+
+    #[test]
+    fn comment_spanning_heading_message_names_the_cause() {
+        assert_eq!(
+            WarningKind::CommentSpansHeading.to_string(),
+            "<!-- comment removes a heading line; check for a stray <!--"
+        );
     }
 
     #[test]

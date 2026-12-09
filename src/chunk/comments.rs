@@ -4,7 +4,7 @@
 //! goes whole from its first `<!--` to the `-->` that empties the stack, over blank
 //! lines and headings. A `<!--` that never closes is kept and warned about.
 
-use super::blocks::{Line, fence_end};
+use super::blocks::{FORMULA_DELIMITER, Line, fence_end, formula_end, is_heading};
 use super::{MarkdownWarning, WarningKind};
 use crate::styling_html::{
     COMMENT_CLOSE, CommentMarker, comment_markers_in, match_comment_markers,
@@ -21,14 +21,27 @@ pub(super) fn remove_comments(lines: Vec<Line>) -> (Vec<Line>, Vec<MarkdownWarni
     let located: Vec<LocatedMarker> = markers_outside_fences(&lines, &starts);
     let kinds: Vec<CommentMarker> = located.iter().map(|(_, kind)| *kind).collect();
     let matches = match_comment_markers(&kinds);
-    let warnings: Vec<MarkdownWarning> = matches
+    let line_number_at = |marker: usize| lines[line_index_at(&starts, located[marker].0)].number;
+    let mut warnings: Vec<MarkdownWarning> = matches
         .unclosed
         .iter()
         .map(|&open| MarkdownWarning {
-            line: lines[line_index_at(&starts, located[open].0)].number,
+            line: line_number_at(open),
             kind: WarningKind::UnclosedComment,
         })
         .collect();
+    warnings.extend(
+        matches
+            .removed
+            .iter()
+            .filter(|&&(open, close)| {
+                cut_holds_heading(&lines, &starts, located[open].0, located[close].0)
+            })
+            .map(|&(open, _)| MarkdownWarning {
+                line: line_number_at(open),
+                kind: WarningKind::CommentSpansHeading,
+            }),
+    );
     if matches.removed.is_empty() {
         return (lines, warnings);
     }
@@ -54,13 +67,25 @@ fn line_index_at(starts: &[usize], offset: usize) -> usize {
     starts.partition_point(|&start| start <= offset) - 1
 }
 
-/// Fence lines are skipped whole: code may show `<!--` as an example.
+/// A heading line after the first line of the cut is lost with it. A stray `<!--`
+/// eating real sections should be seen.
+fn cut_holds_heading(lines: &[Line], starts: &[usize], open_at: usize, close_at: usize) -> bool {
+    let first: usize = line_index_at(starts, open_at);
+    let last: usize = line_index_at(starts, close_at);
+    lines[first + 1..=last].iter().any(is_heading)
+}
+
+/// Fence and `$$` lines are skipped whole: code and maths may show `<!--` as an example.
 fn markers_outside_fences(lines: &[Line], starts: &[usize]) -> Vec<LocatedMarker> {
     let mut located: Vec<LocatedMarker> = Vec::new();
     let mut index: usize = 0;
     while index < lines.len() {
         if lines[index].text.trim().starts_with(FENCE_MARKER) {
             index = fence_end(lines, index).0;
+            continue;
+        }
+        if lines[index].text.trim() == FORMULA_DELIMITER {
+            index = formula_end(lines, index).0;
             continue;
         }
         located.extend(

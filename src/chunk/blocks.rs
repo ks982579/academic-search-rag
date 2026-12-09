@@ -10,7 +10,7 @@ use crate::styling_html::strip_styling_html;
 use super::comments::remove_comments;
 
 const FENCE_MARKER: &str = "```";
-const FORMULA_DELIMITER: &str = "$$";
+pub(super) const FORMULA_DELIMITER: &str = "$$";
 const TABLE_ROW_START: char = '|';
 const PICTURE_START: &str = "<!-- Start of picture text -->";
 const PICTURE_END: &str = "<!-- End of picture text -->";
@@ -144,7 +144,7 @@ fn parse_heading(line: &str) -> Option<(usize, &str)> {
     is_heading.then_some((level, rest))
 }
 
-fn is_heading(line: &Line) -> bool {
+pub(super) fn is_heading(line: &Line) -> bool {
     parse_heading(&line.text).is_some()
 }
 
@@ -162,7 +162,7 @@ pub(super) fn fence_end(lines: &[Line], start: usize) -> (usize, bool) {
 
 /// Exclusive end of the `$$` block starting at `start`. Maths holds no heading, so
 /// a heading before the closing `$$` means the block was never closed.
-fn formula_end(lines: &[Line], start: usize) -> (usize, bool) {
+pub(super) fn formula_end(lines: &[Line], start: usize) -> (usize, bool) {
     for (index, line) in lines.iter().enumerate().skip(start + 1) {
         if line.text.trim() == FORMULA_DELIMITER {
             return (index + 1, true);
@@ -898,7 +898,10 @@ mod tests {
         assert_eq!(sections.len(), 2);
         assert_eq!(sections[0].blocks, [paragraph("Before after.")]);
         assert_eq!(sections[1].name, "Real");
-        assert_eq!(parse_warnings(text), []);
+        assert_eq!(
+            parse_warnings(text),
+            [(1, WarningKind::CommentSpansHeading)]
+        );
     }
 
     #[test]
@@ -942,5 +945,31 @@ mod tests {
     fn line_that_is_only_a_comment_does_not_split_the_paragraph() {
         let sections = parse("One 1.\n<!-- note -->\nTwo 2.\n");
         assert_eq!(sections[0].blocks, [paragraph("One 1.\nTwo 2.")]);
+    }
+
+    #[test]
+    fn comment_markers_in_formulas_are_ignored() {
+        let text = "Text.\n\n$$\na <!-- b\n$$\n\nAfter -->x\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(
+            parse(text)[0].blocks,
+            [
+                paragraph("Text."),
+                Block::Formula("$$\na <!-- b\n$$".into()),
+                paragraph("After -->x"),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_removing_no_heading_does_not_warn() {
+        assert_eq!(parse_warnings("A <!-- x\n\ny --> b\n"), []);
+    }
+
+    #[test]
+    fn heading_on_the_first_comment_line_is_not_removed_so_no_warning() {
+        let text = "## Title <!-- c\nmore\n-->\n";
+        assert_eq!(parse_warnings(text), []);
+        assert_eq!(parse(text)[0].name, "Title");
     }
 }
