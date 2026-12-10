@@ -8,6 +8,8 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### Added
 
 - `search "<question>" --collection <name>` returns the best passages, best first: title, year, first 3 authors, section, `<folder>/paper.md` and a one-line preview (300 characters, cut at a word end, then `...`). Merges meaning (vector) and words (keyword, any word of the question) with reciprocal rank fusion; equal scores sort by folder, then position. `--limit` 1 to 100, default 10. `--json` prints the same hits as one JSON array with the preview; `--json-full-text` with the full passage text. Read-only. Refuses a blank question or a limit outside 1 to 100 before connecting. ACSRCH-00006

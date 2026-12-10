@@ -53,10 +53,11 @@ commits on main.
 	- UserStory: As the researcher, I would like `index <folder> --collection <name>` to store every paper's passages and re-embed only changed papers on later runs, so the search index stays current without redoing 300 papers.
 	- Notes: DESIGN.md §2 goals 1–2: index every folder with `paper.md`; re-embed only papers whose `paper.md` SHA-256 changed; remove papers whose folder or `paper.md` is gone. Read-only on the library (CLAUDE.md). Print each `MarkdownWarning` from `chunk::split_passages` as `<folder>/paper.md:<line>: <kind>` (ACSRCH-00003 returns them; printing deferred here). Remove `#[allow(dead_code)]` on `citation`, `chunk`, `spans` and `styling_html` in `src/main.rs` once `index` calls them. Related: ACSRCH-00001, ACSRCH-00002, ACSRCH-00003, ACSRCH-00004.
 
-- [ ] ACSRCH-00006
+- [x] ACSRCH-00006
 	- Type: Story
-	- Status: In Progress
+	- Status: Done
 	- StartDate: 2026-12-08
+	- EndDate: 2026-12-10
 	- UserStory: As the researcher, I would like `search "<question>" --collection <name>` to return the best passages with title, authors, year, section and folder, so I can find which papers say what without opening them.
 	- Notes: DESIGN.md §2 goals 3–5: vector (HNSW) + keyword (BM25) merged with `search::rrf`; `--json` gives the same results for a skill; exact terms (MathSpeak, WER, MathML) found by keyword. Reads one collection only (CLAUDE.md). Default 10 results, `--limit` to change (agreed 2026-12-08). Related: ACSRCH-00001, ACSRCH-00004, ACSRCH-00005.
 
