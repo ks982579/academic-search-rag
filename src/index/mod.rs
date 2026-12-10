@@ -8,7 +8,7 @@ mod paper;
 mod plan;
 mod report;
 #[cfg(test)]
-mod test_library;
+pub mod test_library;
 mod walk;
 
 pub use report::{IndexReport, summary_line};

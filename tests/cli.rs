@@ -71,3 +71,56 @@ fn missing_collection_is_a_clap_usage_error_with_exit_2() {
         .expect("run academia_search");
     assert_eq!(output.status.code(), Some(2));
 }
+
+fn run_binary(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_academia_search"))
+        .args(args)
+        .output()
+        .expect("run academia_search")
+}
+
+#[test]
+fn search_invalid_collection_exits_1() {
+    let output: Output = run_binary(&["search", "what is WER", "--collection", "Bad Name"]);
+    let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("[a-z][a-z0-9_]{0,63}"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn search_blank_question_exits_1() {
+    let output: Output = run_binary(&["search", "   ", "--collection", "thesis"]);
+    let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("Question is empty"), "{stderr}");
+}
+
+#[test]
+fn search_without_collection_exits_2() {
+    assert_eq!(
+        run_binary(&["search", "what is WER"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn search_limit_out_of_range_exits_2() {
+    for limit in ["0", "101", "abc"] {
+        let output = run_binary(&["search", "q", "--collection", "thesis", "--limit", limit]);
+        assert_eq!(output.status.code(), Some(2), "limit {limit}");
+    }
+}
+
+#[test]
+fn json_and_json_full_text_conflict_exits_2() {
+    let output = run_binary(&[
+        "search",
+        "q",
+        "--collection",
+        "t",
+        "--json",
+        "--json-full-text",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}

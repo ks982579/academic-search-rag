@@ -12,15 +12,18 @@ use crate::embed::Embedder;
 use crate::endpoints::Endpoints;
 use crate::error::AppError;
 
+mod json;
+mod preview;
+#[cfg(test)]
+mod sample;
 #[cfg(test)]
 mod tests;
+mod text;
 
 /// Each side of the hybrid query offers this many candidates per hit wanted, so rrf has
 /// rows to merge from both lists.
 const CANDIDATES_PER_HIT: usize = 5;
 
-// WP2 calls this from main (ACSRCH-00006); until then nothing outside tests does.
-#[allow(dead_code)]
 pub async fn run_search(
     question: &str,
     raw_collection: &str,
@@ -50,4 +53,22 @@ pub async fn run_search(
     database
         .hybrid_search(&query_vector, question, CANDIDATES_PER_HIT * limit, limit)
         .await
+}
+
+/// How `search` prints its hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputMode {
+    Text,
+    /// Text cut to a preview.
+    Json,
+    /// Text as stored.
+    JsonFullText,
+}
+
+pub fn render(hits: &[SearchHit], collection: &str, mode: OutputMode) -> String {
+    match mode {
+        OutputMode::Text => text::format_text(hits, collection),
+        OutputMode::Json => json::format_json(hits, false),
+        OutputMode::JsonFullText => json::format_json(hits, true),
+    }
 }

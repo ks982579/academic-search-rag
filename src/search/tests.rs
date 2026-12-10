@@ -361,3 +361,84 @@ async fn every_hit_field_is_filled() {
     assert_eq!(hit.position, 1);
     assert!(hit.score > 0.0, "{}", hit.score);
 }
+
+#[test]
+fn render_picks_the_output_mode() {
+    let hits = vec![super::sample::hit("T", "a\n\nb")];
+    assert!(render(&hits, "thesis", OutputMode::Text).starts_with("1. T (2021)"));
+    assert!(render(&hits, "thesis", OutputMode::Json).contains(r#""text":"a b""#));
+    assert!(render(&hits, "thesis", OutputMode::JsonFullText).contains(r#""text":"a\n\nb""#));
+}
+
+/// Needs Ollama with the model and the thesis library. Run:
+/// `ACSRCH_LIBRARY=<dir> cargo test real_library_search -- --ignored --nocapture`
+/// Reads the library only: three papers that hold the word WER are copied into a
+/// temp library and indexed into a throwaway `TestServer`.
+#[tokio::test]
+#[ignore]
+async fn real_library_search() {
+    use crate::index::run_index;
+    use crate::index::test_library::TestLibrary;
+
+    let Ok(library) = std::env::var("ACSRCH_LIBRARY") else {
+        println!("skipped: set ACSRCH_LIBRARY to the library folder");
+        return;
+    };
+    let copy = TestLibrary::new();
+    let mut names: Vec<_> = std::fs::read_dir(&library)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut copied: usize = 0;
+    for name in names {
+        let Ok(markdown) = std::fs::read_to_string(format!("{library}/{name}/paper.md")) else {
+            continue;
+        };
+        if copied < 3 && markdown.split_whitespace().any(|word| word == "WER") {
+            copy.add_raw_paper(&name, &markdown);
+            copied += 1;
+        }
+    }
+    assert_eq!(copied, 3, "need three papers holding WER");
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let database_endpoint: String = fixture.server.endpoint();
+    let endpoints = Endpoints {
+        database: &database_endpoint,
+        ollama: crate::embed::ENDPOINT,
+    };
+    let started = std::time::Instant::now();
+    run_index(
+        copy.path(),
+        "thesis",
+        &endpoints,
+        env(),
+        &no_env_file(),
+        &mut |line| println!("{line}"),
+    )
+    .await
+    .unwrap();
+    println!("indexed in {:?}", started.elapsed());
+    let started = std::time::Instant::now();
+    let hits = run_search(
+        "word error rate WER",
+        "thesis",
+        10,
+        &endpoints,
+        env(),
+        &no_env_file(),
+    )
+    .await
+    .unwrap();
+    println!("searched in {:?}, {} hits", started.elapsed(), hits.len());
+    println!(
+        "{}",
+        render(&hits[..hits.len().min(2)], "thesis", OutputMode::Text)
+    );
+    // Case-sensitive: the acronym itself, not "wer" inside another word.
+    assert!(
+        hits.iter().any(|hit| hit.text.contains("WER")),
+        "no WER passage"
+    );
+}

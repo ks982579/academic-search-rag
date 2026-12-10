@@ -44,6 +44,12 @@ async fn run(command: Command) -> Result<String, error::AppError> {
             library,
             collection,
         } => run_index_command(&library, &collection).await,
+        Command::Search {
+            question,
+            collection,
+            limit,
+            output,
+        } => run_search_command(&question, &collection, limit, output).await,
         Command::Init { collection } => {
             let read_env = |name: &str| std::env::var(name).ok();
             let env_file_path = config::default_env_file_path();
@@ -79,4 +85,28 @@ async fn run_index_command(library: &Path, collection: &str) -> Result<String, e
             Err(failure)
         }
     }
+}
+
+async fn run_search_command(
+    question: &str,
+    collection: &str,
+    limit: usize,
+    output: search::OutputMode,
+) -> Result<String, error::AppError> {
+    let endpoints = endpoints::Endpoints {
+        database: db::ENDPOINT,
+        ollama: embed::ENDPOINT,
+    };
+    let read_env = |name: &str| std::env::var(name).ok();
+    let env_file_path = config::default_env_file_path();
+    let hits = search::run_search(
+        question,
+        collection,
+        limit,
+        &endpoints,
+        read_env,
+        &env_file_path,
+    )
+    .await?;
+    Ok(search::render(&hits, collection, output))
 }
