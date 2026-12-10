@@ -171,7 +171,7 @@ Planned work is in [TICKETS.md](TICKETS.md).
 
 ## Licence
 
-<!-- TODO: licence name, and a link to the licence file. -->
+MIT. See [LICENSE](LICENSE).
 
 ## Acknowledgements
 

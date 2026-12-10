@@ -8,6 +8,12 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-10
+
+### Added
+
+- MIT licence (`LICENSE`); README names it.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
