@@ -2,10 +2,12 @@
 
 mod papers;
 mod root_cause;
+mod search;
 #[cfg(test)]
 pub mod test_server;
 
 pub use papers::{PaperRecord, PassageRecord, StoredPaper};
+pub use search::SearchHit;
 
 use std::time::Duration;
 

@@ -8,7 +8,7 @@ mod paper;
 mod plan;
 mod report;
 #[cfg(test)]
-mod test_library;
+pub mod test_library;
 mod walk;
 
 pub use report::{IndexReport, summary_line};
@@ -21,18 +21,13 @@ use crate::collection::CollectionName;
 use crate::config::{CredentialSource, Credentials, load_credentials};
 use crate::db::{CONNECT_TIMEOUT, Database, PaperRecord, PassageRecord, StoredPaper};
 use crate::embed::Embedder;
+use crate::endpoints::Endpoints;
 use crate::error::AppError;
 use crate::schema::ensure_collection_schema;
 use paper::{Inspected, PaperError, build_records, classify_embed_error, inspect_paper};
 use plan::{Fingerprinted, Plan, check_library_matches, make_plan};
 use report::{citation_warning_line, failure_line, indexed_line, markdown_warning_line};
 use walk::{PaperFolder, find_paper_folders};
-
-/// Where the two services listen.
-pub struct Endpoints<'a> {
-    pub database: &'a str,
-    pub ollama: &'a str,
-}
 
 /// `emit` receives every line for stderr, so tests can capture them.
 pub async fn run_index(
@@ -230,21 +225,11 @@ mod tests {
     use crate::embed::stub_server::{Canned, StubOllama, unused_endpoint};
     use crate::init::run_init;
     use crate::schema::EMBEDDING_DIMENSIONS;
+    use crate::test_support::{env, no_env_file};
     use std::path::PathBuf;
     use std::time::Duration;
 
     const TOO_LONG_BODY: &str = r#"{"error":"the input length exceeds the context length"}"#;
-
-    fn env() -> impl Fn(&str) -> Option<String> {
-        |name: &str| match name {
-            "SURREAL_USER" | "SURREAL_PASS" => Some("t".to_string()),
-            _ => None,
-        }
-    }
-
-    fn no_env_file() -> PathBuf {
-        PathBuf::from("/nonexistent/acsrch/.env")
-    }
 
     /// A reply holding `count` vectors, as Ollama's `/api/embed` answers.
     fn vectors_reply(count: usize) -> Canned {

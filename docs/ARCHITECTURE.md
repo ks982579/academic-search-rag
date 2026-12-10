@@ -27,6 +27,10 @@ flowchart LR
     index --> embed[embed: Embedder]
     embed --> ollama[(Ollama 127.0.0.1:11434)]
     index --> db
+    main --> search[search: run_search]
+    search --> embed
+    search --> db
+    search --> output[search: text / json]
 ```
 
 ## Module map
@@ -68,6 +72,13 @@ flowchart LR
 | `src/index/plan.rs` | Pure: `make_plan` (new, changed, unchanged, removed), `check_library_matches` (stored papers' parent = the library) |
 | `src/index/report.rs` | Pure: summary, `indexed …`, warning and failure lines |
 | `src/index/test_library.rs` | Test only: temporary library; `deny_access` for unreadable folders |
+| `src/endpoints.rs` | `Endpoints { database, ollama }`: where the two services listen; built once in `main.rs` for `index` and `search` |
+| `src/search/mod.rs` | `run_search`: the `search` command. `MIN_LIMIT`/`MAX_LIMIT` (1, 100; clap uses them too), `CANDIDATES_PER_HIT` (5). `OutputMode` (`Text`, `Json`, `JsonFullText`), `render` |
+| `src/db/search.rs` | `hybrid_search`: one query, vector side `<\|K,EF\|>` and keyword side `@1,OR@` (any word), merged by `search::rrf` (k 60) with no cut; `sort_hits` (score, then folder, then position) and the cut to `limit` in Rust. `SearchHit` is a project type; `HitRow` stays private |
+| `src/search/preview.rs` | Pure `preview`: whitespace collapsed; over `PREVIEW_CHARS` (300) cut at the last space at or before it, then `...`; a first word longer than 300 is cut at 300 |
+| `src/search/text.rs` | Pure `format_text`: numbered hits, `<title> (<year or n.d.>)`, first `AUTHORS_SHOWN` (3) authors then `et al.`, `Section:` (left out when empty), `<folder>/paper.md`, preview. All added text is ASCII |
+| `src/search/json.rs` | `format_json`: one compact JSON array; `text` is the preview, or the full text for `--json-full-text`. Output side of `serde_json` |
+| `src/search/sample.rs`, `src/test_support.rs` | Test only: a `SearchHit` builder; `env`, `no_env_file` credentials helpers shared by `index` and `search` tests |
 | `src/error.rs` | `AppError`: one variant per failure, user-facing messages |
 | `tests/cli.rs` | Runs the built binary: exit codes and stderr |
 
@@ -94,6 +105,15 @@ flowchart LR
 
 `paper.folder` is the absolute canonical path of the paper folder; the record id is `type::record('paper', folder)`.
 
+`search "<question>" --collection <name>`:
+
+1. `CollectionName::parse`, blank question (`EmptyQuestion`), limit 1 to 100 (`InvalidLimit`; clap checks it too). All before any connection.
+2. Credentials, `Database::connect`, `collection_exists` (else "Run init … first"), `use_collection`. No schema work, no writes.
+3. `Embedder::embed_query` embeds the question with the instruction prefix. Too long → `QuestionTooLong { chars }`, counting the question only.
+4. `Database::hybrid_search`, one SurrealQL query. Vector side: `embedding <|C,EF|> $vector`, C = 5 × limit candidates, EF = 2 × C. Keyword side: `text @1,OR@ $question ORDER BY score DESC LIMIT C`. `search::rrf([$vector_side, $keyword_side], $merge_limit, 60)` with `$merge_limit` = 2 × C, so rrf cuts nothing. C and EF are Rust integers written into the query (SurrealDB 4.0.2 cannot bind them); the question, vector and merge limit are bound.
+5. `sort_hits` then `truncate(limit)` in Rust: rrf breaks ties at its own cut at random.
+6. `render` prints text, `--json` or `--json-full-text` to stdout. Nothing goes to stderr on success.
+
 Citations (`citation::folder::read_citation`, called by `index`):
 
 1. List regular, non-dot files in the paper folder. Sources in order: `*.ris`, then `*.bib` (extension case-insensitive; stem `citation` first, then file name byte order), then `paper.md`.
@@ -108,7 +128,7 @@ Passages (`chunk::split_passages`, called by `index`):
 3. `references::drop_references` removes each References section up to the next heading of the same or higher level.
 4. `pack::pack_section` packs each section's blocks into passages up to `TARGET_CHARS`, numbered by `position` across the paper. Stored `text` is bare; `embedding_input` adds title and section only for the vector.
 
-Vectors (`embed::Embedder`; `embed_passages` called by `index`, `embed_query` by ACSRCH-00006):
+Vectors (`embed::Embedder`; `embed_passages` called by `index`, `embed_query` by `search`):
 
 1. `embed_passages` takes `embedding_input` strings; `embed_query` adds the instruction prefix to a question.
 2. Inputs go to Ollama in batches of 16 with `truncate: false` and `num_ctx` 8,192. Ollama's own default (4,096, silent truncation) is never used.
@@ -122,11 +142,11 @@ Each third-party package is used only through its wrapper
 
 | Package | Wrapper | Offers |
 |---|---|---|
-| `surrealdb` 4.0.2 (`protocol-ws`; `kv-mem` in tests) | `src/db/` (`mod.rs`, `papers.rs`, `root_cause.rs`) | `Database::connect`, `run_script`, `use_collection`, `collection_exists`, `list_papers`, `replace_paper`, `remove_paper` |
+| `surrealdb` 4.0.2 (`protocol-ws`; `kv-mem` in tests) | `src/db/` (`mod.rs`, `papers.rs`, `search.rs`, `root_cause.rs`) | `Database::connect`, `run_script`, `use_collection`, `collection_exists`, `list_papers`, `replace_paper`, `remove_paper`, `hybrid_search` |
 | `biblatex` 0.12 | `src/citation/bibtex.rs` | `parse_bibtex` → `CitationFields` |
 | `clap` 4 | `src/cli.rs` | `parse_command` → `Command` |
 | `reqwest` 0.13 (no default features, `json`; plain HTTP, no TLS) | `src/embed/ollama.rs` | `OllamaClient::embed` → `EmbedReply` |
-| `serde` 1 (derive), `serde_json` 1 | `src/embed/ollama.rs` (stub tests in `src/embed/` build JSON too) | Ollama request and reply bodies |
+| `serde` 1 (derive), `serde_json` 1 | `src/embed/ollama.rs` (stub tests build JSON too); `src/search/json.rs` | Ollama request and reply bodies; `format_json` for `search --json` |
 | `sha2` 0.10 (already built by `surrealdb`; adds no crate) | `src/fingerprint.rs` | `sha256_hex` |
 | `thiserror` 2 | none (derive macro only, no runtime API) | `AppError` messages |
 | `tokio` 1 | none (runtime, platform) | `#[tokio::main]`, `time::timeout` |
@@ -136,7 +156,8 @@ Each third-party package is used only through its wrapper
 - `IF NOT EXISTS` keeps an old definition silently: changing a field type, the vector size or the analyzer needs an explicit migration (ACSRCH-00001 plan, Risks).
 - Endpoint `ws://127.0.0.1:8420` is a constant matching `scripts/start-db.sh`.
 - The `.env` path is baked in at build time; moving the repo needs a rebuild.
-- `embed::QUERY_TASK` and `Embedder::embed_query` carry `#[allow(dead_code)]` until `search` (ACSRCH-00006) calls them.
+- `search` keyword side matches any word of the question and has no stopword filter: common words add many weak candidates; BM25 ranks rare words higher.
+- `search` preview: a short first word followed by one long unbroken token (a formula, a URL) previews as that word only. 10 of 17,133 thesis passages over 300 characters preview under 200 (2026-12-10); `--json-full-text` shows all.
 - `index` reads `paper.md` in place. `paper-convert` writes it with a plain copy, so a run during a conversion can index a half-written file; the next run sees a new fingerprint and fixes it.
 - A changed chunker or embedding input must bump `index::paper::INDEX_FORMAT_VERSION`, or unchanged papers keep their old passages.
 - A forced transaction conflict is not tested against the real database; the retry loop is tested with synthetic conflicts. Conflicts were seen on `mem://` only.

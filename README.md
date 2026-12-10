@@ -27,7 +27,7 @@ Each paper folder holds a `paper.md` (converted from PDF by researchinator's
 runs a vector search and a keyword (BM25) search and merges them with reciprocal rank
 fusion. Each collection (for example the thesis papers) is its own database.
 
-Status: `init` and `index` work; `search` is not built yet. See [DESIGN.md](DESIGN.md) and [TICKETS.md](TICKETS.md).
+Status: `init`, `index` and `search` work; the Claude Code skill (ACSRCH-00007) is next. See [DESIGN.md](DESIGN.md) and [TICKETS.md](TICKETS.md).
 
 ## Features
 
@@ -98,30 +98,50 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
    and exits 1. stdout gets one summary line. A collection holds one library: indexing it
    from another path is refused.
 
-5. Run the checks (needs `surreal` on `PATH`; the first build takes about 4 minutes):
+5. Search a collection (needs SurrealDB and Ollama running):
+
+   ```bash
+   cargo run -- search "how is word error rate measured" --collection thesis
+   ```
+
+   Prints the 10 best passages, best first: title (year), first 3 authors, section,
+   `<folder>/paper.md` and a 300-character preview cut at a word end. Options:
+   `--limit <1-100>`; `--json` (one JSON array, preview text); `--json-full-text` (full
+   passage text). JSON fields: `rank`, `score`, `title`, `authors`, `year` (or `null`),
+   `section`, `folder`, `paper`, `position`, `text`. No match prints
+   `No passages found in collection '<name>'.` (or `[]`).
+
+6. Run the checks (needs `surreal` on `PATH`; the first build takes about 4 minutes):
 
    ```bash
    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
    ```
 
-6. Optional: check citation reading and passage splitting on a real library folder. Read-only; prints counts, the folders with gaps and each markdown warning (`<folder>/paper.md:<line>: <problem>`):
+7. Optional: check citation reading and passage splitting on a real library folder. Read-only; prints counts, the folders with gaps and each markdown warning (`<folder>/paper.md:<line>: <problem>`):
 
    ```bash
    ACSRCH_LIBRARY=<library folder> cargo test real_library -- --ignored --nocapture
    ```
 
-7. Optional: check embedding against the running Ollama (needs `qwen3-embedding:8b` pulled; the first call loads the model, about 10 s):
+8. Optional: check embedding against the running Ollama (needs `qwen3-embedding:8b` pulled; the first call loads the model, about 10 s):
 
    ```bash
    cargo test real_ollama -- --ignored
    ```
 
-8. Optional: index 3 real folders (the largest paper included) into a throwaway test
+9. Optional: index 3 real folders (the largest paper included) into a throwaway test
    server with the running Ollama; about 75 s:
 
    ```bash
    ACSRCH_LIBRARY=<library folder> cargo test real_library_index -- --ignored --nocapture
    ```
+
+10. Optional: index 3 real folders that mention `WER` into a throwaway test server, then
+    search them with the running Ollama; about 15 s:
+
+    ```bash
+    ACSRCH_LIBRARY=<library folder> cargo test real_library_search -- --ignored --nocapture
+    ```
 
 ## Configuration
 

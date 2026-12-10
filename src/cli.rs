@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
+use clap::builder::RangedU64ValueParser;
 use clap::{Parser, Subcommand};
+
+use crate::search::{MAX_LIMIT, MIN_LIMIT, OutputMode};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -12,6 +15,12 @@ pub enum Command {
     Index {
         library: PathBuf,
         collection: String,
+    },
+    Search {
+        question: String,
+        collection: String,
+        limit: usize,
+        output: OutputMode,
     },
 }
 
@@ -31,7 +40,27 @@ impl From<Cli> for Command {
                 library,
                 collection,
             },
+            CliCommand::Search {
+                question,
+                collection,
+                limit,
+                json,
+                json_full_text,
+            } => Command::Search {
+                question,
+                collection,
+                limit,
+                output: output_mode(json, json_full_text),
+            },
         }
+    }
+}
+
+fn output_mode(json: bool, json_full_text: bool) -> OutputMode {
+    match (json, json_full_text) {
+        (_, true) => OutputMode::JsonFullText,
+        (true, false) => OutputMode::Json,
+        (false, false) => OutputMode::Text,
     }
 }
 
@@ -56,6 +85,26 @@ enum CliCommand {
         #[arg(long)]
         collection: String,
     },
+    /// Find the best passages for a question, from meaning and from words.
+    Search {
+        /// The question or the words to look for.
+        question: String,
+        #[arg(long)]
+        collection: String,
+        /// How many passages to return.
+        #[arg(long, default_value_t = 10, value_parser = limit_parser())]
+        limit: usize,
+        /// Print a JSON array; each text is cut to a short preview.
+        #[arg(long, conflicts_with = "json_full_text")]
+        json: bool,
+        /// Print a JSON array with each passage's full text.
+        #[arg(long)]
+        json_full_text: bool,
+    },
+}
+
+fn limit_parser() -> RangedU64ValueParser<usize> {
+    RangedU64ValueParser::<usize>::new().range(MIN_LIMIT as u64..=MAX_LIMIT as u64)
 }
 
 #[cfg(test)]
@@ -105,6 +154,54 @@ mod tests {
                 collection: "Thesis Papers".into()
             }
         );
+    }
+
+    fn search_args(extra: &[&str]) -> Result<Command, clap::Error> {
+        let mut args: Vec<&str> = vec!["academia_search", "search", "how is WER measured"];
+        args.extend(["--collection", "thesis"]);
+        args.extend(extra);
+        Cli::try_parse_from(args).map(Command::from)
+    }
+
+    fn expected_search(limit: usize, output: OutputMode) -> Command {
+        Command::Search {
+            question: "how is WER measured".into(),
+            collection: "thesis".into(),
+            limit,
+            output,
+        }
+    }
+
+    #[test]
+    fn search_parses_question_collection_limit_json() {
+        let parsed = search_args(&["--limit", "25", "--json"]).unwrap();
+        assert_eq!(parsed, expected_search(25, OutputMode::Json));
+        let full = search_args(&["--json-full-text"]).unwrap();
+        assert_eq!(full, expected_search(10, OutputMode::JsonFullText));
+    }
+
+    #[test]
+    fn limit_defaults_to_10_and_output_to_text() {
+        assert_eq!(
+            search_args(&[]).unwrap(),
+            expected_search(10, OutputMode::Text)
+        );
+    }
+
+    #[test]
+    fn limit_0_and_101_are_usage_errors() {
+        for limit in ["0", "101", "abc"] {
+            let error = search_args(&["--limit", limit]).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        }
+        assert!(search_args(&["--limit", "100"]).is_ok());
+        assert!(search_args(&["--limit", "1"]).is_ok());
+    }
+
+    #[test]
+    fn json_and_json_full_text_conflict() {
+        let error = search_args(&["--json", "--json-full-text"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     fn command_from<const N: usize>(args: [&str; N]) -> Result<Command, clap::Error> {
