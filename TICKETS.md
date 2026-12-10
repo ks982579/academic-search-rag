@@ -55,7 +55,7 @@ commits on main.
 
 - [ ] ACSRCH-00006
 	- Type: Story
-	- Status: Planned
+	- Status: In Progress
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like `search "<question>" --collection <name>` to return the best passages with title, authors, year, section and folder, so I can find which papers say what without opening them.
 	- Notes: DESIGN.md §2 goals 3–5: vector (HNSW) + keyword (BM25) merged with `search::rrf`; `--json` gives the same results for a skill; exact terms (MathSpeak, WER, MathML) found by keyword. Reads one collection only (CLAUDE.md). Default 10 results, `--limit` to change (agreed 2026-12-08). Related: ACSRCH-00001, ACSRCH-00004, ACSRCH-00005.
