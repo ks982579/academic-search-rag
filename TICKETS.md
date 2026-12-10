@@ -124,3 +124,10 @@ commits on main.
 	- StartDate: 2026-12-09
 	- UserStory: As the researcher, I would like `drop --collection <name>` to delete a collection after I confirm, so I can retire the thesis collection once its papers move into the main library.
 	- Notes: On 2026-12-09 the CLI has only `init` (`src/cli.rs`, `Command::Init`); no command removes a collection. Today it takes `REMOVE DATABASE` by hand in `surreal sql`. One collection is one SurrealDB database in namespace `academia_search` (DESIGN.md §5), so a drop removes that database only. It must ask for confirmation (type the name, or a `--yes` flag for scripts) and fail clearly if the collection does not exist. Read-only on the library: dropping never touches paper folders. Disk: about 1.7 GB per 18,000 passages (measured 2026-12-09 on a scratch server). User plan: after the thesis, move the thesis papers into the main library's collection, which re-embeds them under their new paths, then drop `thesis`. Related: ACSRCH-00001, ACSRCH-00005.
+
+- [ ] ACSRCH-00016
+	- Type: Story
+	- Status: Backlog
+	- StartDate: 2026-12-10
+	- UserStory: As the researcher, I would like SurrealDB to start at login as a systemd user service, so searches from Claude Code work without me starting the database first.
+	- Notes: On 2026-12-10 `scripts/start-db.sh` runs `exec surreal start --bind 127.0.0.1:8420 surrealkv://~/.local/share/surrealdb` in the foreground; it stops when its terminal closes. Ollama already runs as a systemd service (`systemctl is-enabled ollama` -> enabled). The user chose a user service over the binary starting the database (2026-12-10, ACSRCH-00007 planning). The CLI keeps failing with its clear message when the server is down (the CLAUDE.md rule is unchanged). Related: ACSRCH-00001, ACSRCH-00007, ACSRCH-00012 (the unit must use the same address).
