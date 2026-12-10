@@ -61,10 +61,11 @@ commits on main.
 	- UserStory: As the researcher, I would like `search "<question>" --collection <name>` to return the best passages with title, authors, year, section and folder, so I can find which papers say what without opening them.
 	- Notes: DESIGN.md §2 goals 3–5: vector (HNSW) + keyword (BM25) merged with `search::rrf`; `--json` gives the same results for a skill; exact terms (MathSpeak, WER, MathML) found by keyword. Reads one collection only (CLAUDE.md). Default 10 results, `--limit` to change (agreed 2026-12-08). Related: ACSRCH-00001, ACSRCH-00004, ACSRCH-00005.
 
-- [ ] ACSRCH-00007
+- [x] ACSRCH-00007
 	- Type: Story
-	- Status: In Progress
+	- Status: Done
 	- StartDate: 2026-12-08
+	- EndDate: 2026-12-10
 	- UserStory: As the researcher, I would like a Claude Code skill that runs `search --json`, so Claude can answer questions from my papers with citations.
 	- Notes: DESIGN.md §4: Claude Code uses the tool through a skill. §3: no answer generation in the tool; Claude answers from the returned passages. Related: ACSRCH-00006.
 

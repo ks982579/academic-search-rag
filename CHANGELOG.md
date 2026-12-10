@@ -8,6 +8,8 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Added
 
 - Claude Code skill `academia-search`: Claude runs `search --json` on a named collection, quotes lines found with `rg` in the paper, and cites title, authors, year, section and path (ACSRCH-00007).
