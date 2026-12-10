@@ -5,7 +5,7 @@
 > **Decided:** Rust CLI (§5) · SurrealDB server (§5) · Ollama `qwen3-embedding:8b` (§5) ·
 > hybrid search with RRF (§5) · one database per collection (§5)
 >
-> Last updated: 2026-12-09
+> Last updated: 2026-12-10
 
 What the project is for and the decisions that shape it. How the code is built is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -78,6 +78,12 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-09 | A paper that cannot be read or embedded is skipped and named; its old version stays; the run exits 1 at the end. Ollama or SurrealDB failures stop the run | User: "If one paper fails, we do not cancel the whole run. Do let the user know so they can hopefully address it. I suppose yes, we exit with 1 at the end" | ACSRCH-00005 |
 | 2026-12-09 | One transaction per paper (delete old passages and paper, create new); conflicts retried up to 3 times | A search during `index` sees the old paper or the new one. Rollback verified on SurrealDB 4.0.2; conflicts seen on `mem://`, not `ws://`. The largest paper (1,215 passages) fits one websocket message | ACSRCH-00005 |
 | 2026-12-09 | Paper folders are the library's direct children holding `paper.md`; dot folders skipped | Thesis library: 303 `paper.md`, all at depth 1; `.convert-staging` is `paper-convert`'s work folder | ACSRCH-00005 |
+| 2026-12-10 | `search` keyword side uses `@1,OR@` (any word), not `@1@` (every word) | User's choice. On SurrealDB 4.0.2 `@1@` returns nothing for `what is wer` when no passage holds all three words; `@1,OR@` ranks the WER passage first | ACSRCH-00006 |
+| 2026-12-10 | Each side offers 5 x limit candidates; HNSW EF = 2 x that; rrf k = 60; rrf merges without a cut, Rust sorts (score, folder, position) and cuts | rrf breaks ties at its own cut at random (30 runs: 3rd hit `a2` 14x, `b2` 16x). K and EF cannot be bound in 4.0.2, so only Rust integers enter the query text | ACSRCH-00006 |
+| 2026-12-10 | Output: preview of 300 characters, whitespace collapsed, cut at a word end, then `...`, in the terminal and `--json`; `--json-full-text` gives the full text | User: "let's protect the context window first ... cut on the word and not a random character, followed by the "..."". Real passages: median 1,128 chars, 76% multi-line | ACSRCH-00006 |
+| 2026-12-10 | Text the tool adds to output is ASCII (`...`, `et al.`, `n.d.`, `Section:`); paper data prints as stored | User: "please use ASCII characters in the terminal where possible and not unicode" | ACSRCH-00006 |
+| 2026-12-10 | JSON fields `rank, score, title, authors (all), year (or null), section, folder, paper, position, text`, compact on one line | Contract for the ACSRCH-00007 skill. `position` lets a caller find neighbouring passages; `score` shows how close the cut was | ACSRCH-00006 |
+| 2026-12-10 | `--limit` 1 to 100, default 10; checked by clap and again by `run_search` | rrf rejects 0 ("limit must be at least 1"); a second caller (the skill) must not reach the database with a bad limit | ACSRCH-00006 |
 
 ## 6. Open questions
 
