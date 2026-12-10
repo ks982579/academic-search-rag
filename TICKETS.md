@@ -63,7 +63,7 @@ commits on main.
 
 - [ ] ACSRCH-00007
 	- Type: Story
-	- Status: Backlog
+	- Status: Planned
 	- StartDate: 2026-12-08
 	- UserStory: As the researcher, I would like a Claude Code skill that runs `search --json`, so Claude can answer questions from my papers with citations.
 	- Notes: DESIGN.md §4: Claude Code uses the tool through a skill. §3: no answer generation in the tool; Claude answers from the returned passages. Related: ACSRCH-00006.
