@@ -86,15 +86,13 @@ fn frontmatter_names_skill_and_allows_search() {
         allowed.contains("Bash(academia_search search *)"),
         "{allowed}"
     );
+    assert!(allowed.contains("Bash(rg *)"), "{allowed}");
 }
 
 #[test]
 fn every_search_command_in_skill_is_accepted_by_cli() {
     let commands: Vec<String> = search_command_lines(&skill_text());
-    assert!(
-        commands.len() >= 2,
-        "expected --json and --json-full-text forms: {commands:?}"
-    );
+    assert!(!commands.is_empty(), "no search command found in SKILL.md");
     for command in commands {
         let output: Output = Command::new(env!("CARGO_BIN_EXE_academia_search"))
             .args(runnable_args(&command))

@@ -2,8 +2,9 @@
 //! `~/.claude`. Ignored: the script does a release build, which takes minutes.
 //! Run with `cargo test --test install -- --ignored`.
 
+use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -31,13 +32,23 @@ impl Sandbox {
     }
 
     fn run_installer(&self) -> Output {
-        Command::new(repo_root().join("scripts/install.sh"))
-            .arg("--bin-dir")
-            .arg(self.bin_dir())
-            .arg("--skills-dir")
-            .arg(self.skills_dir())
+        self.run_installer_with(self.bin_dir().as_os_str(), self.skills_dir().as_os_str())
+    }
+
+    fn run_installer_with(&self, bin_arg: &OsStr, skills_arg: &OsStr) -> Output {
+        self.installer_command(bin_arg, skills_arg)
             .output()
             .expect("run install.sh")
+    }
+
+    fn installer_command(&self, bin_arg: &OsStr, skills_arg: &OsStr) -> Command {
+        let mut command: Command = Command::new(repo_root().join("scripts/install.sh"));
+        command
+            .arg("--bin-dir")
+            .arg(bin_arg)
+            .arg("--skills-dir")
+            .arg(skills_arg);
+        command
     }
 }
 
@@ -117,4 +128,108 @@ fn refuses_real_folder_at_skill_path() {
 
 fn is_real_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+#[test]
+#[ignore = "release build takes minutes"]
+fn refuses_foreign_symlink_at_skill_path() {
+    let sandbox: Sandbox = Sandbox::new("foreign");
+    let elsewhere: PathBuf = sandbox.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("create target");
+    fs::create_dir_all(sandbox.skills_dir()).expect("create skills dir");
+    let link: PathBuf = sandbox.skills_dir().join(SKILL_NAME);
+    symlink(&elsewhere, &link).expect("create foreign link");
+
+    let output: Output = sandbox.run_installer();
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+    let stderr: String = stderr_of(&output);
+    assert!(
+        stderr.contains(link.to_str().expect("utf8 path")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(elsewhere.to_str().expect("utf8 path")),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_link(&link).expect("still a link"), elsewhere);
+}
+
+#[test]
+#[ignore = "release build takes minutes"]
+fn replaces_dangling_symlink_at_skill_path() {
+    let sandbox: Sandbox = Sandbox::new("dangling");
+    fs::create_dir_all(sandbox.skills_dir()).expect("create skills dir");
+    let link: PathBuf = sandbox.skills_dir().join(SKILL_NAME);
+    symlink(sandbox.root.join("gone"), &link).expect("create dangling link");
+
+    let output: Output = sandbox.run_installer();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    assert_installed(&sandbox);
+}
+
+#[test]
+#[ignore = "release build takes minutes"]
+fn bin_dir_on_path_with_trailing_slash_gives_no_warning() {
+    let sandbox: Sandbox = Sandbox::new("slash");
+    let path: String = format!(
+        "{}:{}",
+        sandbox.bin_dir().display(),
+        std::env::var("PATH").expect("PATH set")
+    );
+    let bin_with_slash: String = format!("{}/", sandbox.bin_dir().display());
+
+    let output: Output = sandbox
+        .installer_command(
+            OsStr::new(&bin_with_slash),
+            sandbox.skills_dir().as_os_str(),
+        )
+        .env("PATH", path)
+        .output()
+        .expect("run install.sh");
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    assert!(
+        !stderr_of(&output).contains("not on PATH"),
+        "{}",
+        stderr_of(&output)
+    );
+}
+
+#[test]
+#[ignore = "release build takes minutes"]
+fn leading_tilde_expands_to_home() {
+    let sandbox: Sandbox = Sandbox::new("tilde");
+    let real_home: String = std::env::var("HOME").expect("HOME set");
+    // cargo and rustup find their homes through HOME, so pin them before faking it.
+    let output: Output = sandbox
+        .installer_command(OsStr::new("~/bin"), OsStr::new("~/skills"))
+        .env("HOME", &sandbox.root)
+        .env("CARGO_HOME", format!("{real_home}/.cargo"))
+        .env("RUSTUP_HOME", format!("{real_home}/.rustup"))
+        .output()
+        .expect("run install.sh");
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    assert_installed(&sandbox);
+}
+
+#[test]
+fn unset_home_fails_with_a_clear_message() {
+    let sandbox: Sandbox = Sandbox::new("nohome");
+
+    // Fails before any build, so this one is not ignored.
+    let output: Output = Command::new(repo_root().join("scripts/install.sh"))
+        .env_remove("HOME")
+        .output()
+        .expect("run install.sh");
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+    assert!(
+        stderr_of(&output).contains("HOME is not set"),
+        "{}",
+        stderr_of(&output)
+    );
+    drop(sandbox);
 }
