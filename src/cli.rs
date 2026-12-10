@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::builder::RangedU64ValueParser;
 use clap::{Parser, Subcommand};
 
-use crate::search::OutputMode;
+use crate::search::{MAX_LIMIT, MIN_LIMIT, OutputMode};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -104,7 +104,7 @@ enum CliCommand {
 }
 
 fn limit_parser() -> RangedU64ValueParser<usize> {
-    RangedU64ValueParser::<usize>::new().range(1..=100)
+    RangedU64ValueParser::<usize>::new().range(MIN_LIMIT as u64..=MAX_LIMIT as u64)
 }
 
 #[cfg(test)]
@@ -190,15 +190,18 @@ mod tests {
 
     #[test]
     fn limit_0_and_101_are_usage_errors() {
-        assert!(search_args(&["--limit", "0"]).is_err());
-        assert!(search_args(&["--limit", "101"]).is_err());
+        for limit in ["0", "101", "abc"] {
+            let error = search_args(&["--limit", limit]).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        }
         assert!(search_args(&["--limit", "100"]).is_ok());
         assert!(search_args(&["--limit", "1"]).is_ok());
     }
 
     #[test]
     fn json_and_json_full_text_conflict() {
-        assert!(search_args(&["--json", "--json-full-text"]).is_err());
+        let error = search_args(&["--json", "--json-full-text"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     fn command_from<const N: usize>(args: [&str; N]) -> Result<Command, clap::Error> {

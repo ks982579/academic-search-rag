@@ -33,18 +33,27 @@ struct HitRow {
     rrf_score: f64,
 }
 
-impl From<HitRow> for SearchHit {
-    fn from(row: HitRow) -> Self {
-        Self {
+impl TryFrom<HitRow> for SearchHit {
+    type Error = AppError;
+
+    fn try_from(row: HitRow) -> Result<Self, AppError> {
+        let position: usize =
+            usize::try_from(row.position).map_err(|_| AppError::DatabaseQuery {
+                message: format!(
+                    "a stored passage has a negative position ({}); index the paper again",
+                    row.position
+                ),
+            })?;
+        Ok(Self {
             title: row.title,
             authors: row.authors,
             year: row.year,
             section: row.section,
             folder: row.folder,
             text: row.text,
-            position: usize::try_from(row.position).expect("stored position is not negative"),
+            position,
             score: row.rrf_score,
-        }
+        })
     }
 }
 
@@ -57,7 +66,7 @@ const PASSAGE_FIELDS: &str = "id, paper.title AS title, paper.authors AS authors
     paper.year AS year, paper.folder AS folder, section, text, position";
 
 /// K and EF of `<|K,EF|>` cannot be bound, so they are written into the text; the
-/// question, the vector and the limit are always bound. `rrf` drops rows without `id`
+/// question, the vector and the merge limit are always bound. `rrf` drops rows without `id`
 /// and does not sort its inputs, hence `id` in both SELECTs and the ORDER BY.
 /// `@1,OR@` makes any shared word a match; `@1@` would need every word.
 fn hybrid_query(candidates: usize) -> String {
@@ -68,7 +77,7 @@ fn hybrid_query(candidates: usize) -> String {
          LET $keyword_side = SELECT {PASSAGE_FIELDS}, search::score(1) AS score \
              FROM passage WHERE text @1,OR@ $question \
              ORDER BY score DESC LIMIT {candidates};
-         RETURN search::rrf([$vector_side, $keyword_side], $limit, {RRF_K});"
+         RETURN search::rrf([$vector_side, $keyword_side], $merge_limit, {RRF_K});"
     )
 }
 
@@ -93,20 +102,26 @@ impl Database {
         candidates: usize,
         limit: usize,
     ) -> Result<Vec<SearchHit>, AppError> {
-        let limit_bound: i64 = i64::try_from(limit).expect("limit fits in i64");
+        // rrf cuts at its limit and breaks a tie there at random, so it must cut nothing:
+        // two sides of `candidates` rows merge into at most twice that many.
+        let merge_limit: i64 = i64::try_from(2 * candidates).expect("candidates fit in i64");
         let response = self
             .client
             .query(hybrid_query(candidates))
             .bind(("vector", query_vector.to_vec()))
             .bind(("question", question.to_string()))
-            .bind(("limit", limit_bound))
+            .bind(("merge_limit", merge_limit))
             .await
             .map_err(self.translator())?;
         let mut response = fail_on_root_cause(response).map_err(self.translator())?;
         // Statements 0 and 1 are the LETs; the merged rows are statement 2.
         let rows: Vec<HitRow> = response.take(2).map_err(self.translator())?;
-        let mut hits: Vec<SearchHit> = rows.into_iter().map(SearchHit::from).collect();
+        let mut hits: Vec<SearchHit> = rows
+            .into_iter()
+            .map(SearchHit::try_from)
+            .collect::<Result<_, AppError>>()?;
         sort_hits(&mut hits);
+        hits.truncate(limit);
         Ok(hits)
     }
 }
@@ -126,6 +141,23 @@ mod tests {
             position,
             score,
         }
+    }
+
+    #[test]
+    fn negative_stored_position_is_an_error_not_a_panic() {
+        let row = HitRow {
+            title: String::new(),
+            authors: vec![],
+            year: None,
+            section: String::new(),
+            folder: String::new(),
+            text: String::new(),
+            position: -1,
+            rrf_score: 0.1,
+        };
+        let error: AppError = SearchHit::try_from(row).unwrap_err();
+        assert!(matches!(error, AppError::DatabaseQuery { .. }), "{error}");
+        assert!(error.to_string().contains("negative position (-1)"));
     }
 
     #[test]

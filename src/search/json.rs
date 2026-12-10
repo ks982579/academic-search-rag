@@ -1,4 +1,4 @@
-//! The JSON listing for the skill. The only module that imports `serde_json`.
+//! The JSON listing for the skill: the output side of `serde_json` (`embed::ollama` reads it).
 
 use serde::Serialize;
 

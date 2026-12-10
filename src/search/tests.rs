@@ -147,6 +147,28 @@ async fn keyword_only_passage_is_found() {
     assert!(texts.contains(&"MathSpeak rules".to_string()), "{texts:?}");
 }
 
+// rrf cuts at its own limit and breaks a tie there at random, so the cut must be ours.
+#[tokio::test]
+async fn tie_at_the_cut_is_broken_by_folder_not_by_chance() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let fillers: Vec<(&str, Vec<f32>)> = (0..5)
+        .map(|step| ("alpha beta gamma", near_query(step)))
+        .collect();
+    fixture.add_paper("thesis", "/lib/z", fillers).await;
+    fixture
+        .add_paper("thesis", "/lib/a", vec![("cats sleep", one_hot(0))])
+        .await;
+    fixture
+        .add_paper("thesis", "/lib/b", vec![("zebra herds", one_hot(5))])
+        .await;
+    // Limit 1 gives 5 candidates a side: /lib/a is rank 1 by vector only, /lib/b rank 1
+    // by keyword only, so their rrf scores are equal.
+    for attempt in 0..20 {
+        let texts = fixture.texts("zebra", 1, &one_hot(0)).await;
+        assert_eq!(texts, ["cats sleep"], "attempt {attempt}");
+    }
+}
+
 #[tokio::test]
 async fn vector_only_passage_is_found() {
     let fixture = Fixture::with_collections(&["thesis"]).await;
@@ -164,23 +186,36 @@ async fn vector_only_passage_is_found() {
     assert_eq!(texts, ["cats sleep all day"]);
 }
 
+// Three-way contest without ties: "zebra" is on both sides and its short text gives it
+// the best BM25 score; the keyword rival is pushed off the vector side by the fillers
+// (limit 2 = ten candidates, eleven fillers); the vector rival shares no word.
 #[tokio::test]
 async fn passage_on_both_sides_ranks_first() {
     let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture.add_fillers().await;
     fixture
         .add_paper(
             "thesis",
-            "/lib/both",
+            "/lib/contest",
             vec![
-                ("zebra stripes", near_query(1)),
+                ("zebra", one_hot(0)),
+                ("zebra herds roam the open plains", one_hot(5)),
                 ("cats sleep all day", near_query(0)),
-                ("zebra herds", one_hot(9)),
             ],
         )
         .await;
-    let texts = fixture.texts("zebra", 3, &one_hot(0)).await;
-    assert_eq!(texts[0], "zebra stripes", "{texts:?}");
-    assert_eq!(texts.len(), 3);
+    let stub = stub_answering(&one_hot(0));
+    let hits = fixture
+        .search("zebra", "thesis", 2, &stub.endpoint)
+        .await
+        .unwrap();
+    assert_eq!(hits[0].text, "zebra");
+    let runner_up: f64 = hits[1].score;
+    assert!(
+        hits[0].score > runner_up,
+        "{} vs {runner_up}",
+        hits[0].score
+    );
 }
 
 #[tokio::test]
@@ -236,6 +271,20 @@ async fn blank_question_fails_before_connecting() {
     for blank in ["", "   \n\t"] {
         let result = run_search(blank, "thesis", 10, &endpoints, env(), &no_env_file()).await;
         assert_eq!(result.unwrap_err(), AppError::EmptyQuestion);
+    }
+}
+
+#[tokio::test]
+async fn limit_outside_range_fails_before_connecting() {
+    let dead_database: String = TestServer::unused_endpoint();
+    let dead_ollama: String = unused_endpoint();
+    let endpoints = Endpoints {
+        database: &dead_database,
+        ollama: &dead_ollama,
+    };
+    for limit in [0, 101] {
+        let result = run_search("zebra", "thesis", limit, &endpoints, env(), &no_env_file()).await;
+        assert_eq!(result.unwrap_err(), AppError::InvalidLimit { limit });
     }
 }
 

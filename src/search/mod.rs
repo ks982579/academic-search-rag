@@ -20,6 +20,10 @@ mod sample;
 mod tests;
 mod text;
 
+/// The most and fewest passages one search returns; `cli` enforces the same range.
+pub const MIN_LIMIT: usize = 1;
+pub const MAX_LIMIT: usize = 100;
+
 /// Each side of the hybrid query offers this many candidates per hit wanted, so rrf has
 /// rows to merge from both lists.
 const CANDIDATES_PER_HIT: usize = 5;
@@ -36,6 +40,9 @@ pub async fn run_search(
     let collection: CollectionName = CollectionName::parse(raw_collection)?;
     if question.trim().is_empty() {
         return Err(AppError::EmptyQuestion);
+    }
+    if !(MIN_LIMIT..=MAX_LIMIT).contains(&limit) {
+        return Err(AppError::InvalidLimit { limit });
     }
     let (credentials, source): (Credentials, CredentialSource) =
         load_credentials(read_env, env_file_path)?;

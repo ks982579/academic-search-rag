@@ -96,19 +96,25 @@ fn search_blank_question_exits_1() {
     assert!(stderr.contains("Question is empty"), "{stderr}");
 }
 
+/// Exit 2 and a usage message naming `flag`.
+fn assert_usage_error_naming(output: &Output, flag: &str) {
+    let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains(flag), "{flag} not in: {stderr}");
+}
+
+// Every call below that names a collection names an invalid one: if clap ever accepts
+// the arguments, the run fails at name validation (exit 1) and never reaches port 8420.
 #[test]
 fn search_without_collection_exits_2() {
-    assert_eq!(
-        run_binary(&["search", "what is WER"]).status.code(),
-        Some(2)
-    );
+    assert_usage_error_naming(&run_binary(&["search", "what is WER"]), "--collection");
 }
 
 #[test]
 fn search_limit_out_of_range_exits_2() {
     for limit in ["0", "101", "abc"] {
-        let output = run_binary(&["search", "q", "--collection", "thesis", "--limit", limit]);
-        assert_eq!(output.status.code(), Some(2), "limit {limit}");
+        let output = run_binary(&["search", "q", "--collection", "Bad Name", "--limit", limit]);
+        assert_usage_error_naming(&output, "--limit");
     }
 }
 
@@ -118,9 +124,9 @@ fn json_and_json_full_text_conflict_exits_2() {
         "search",
         "q",
         "--collection",
-        "t",
+        "Bad Name",
         "--json",
         "--json-full-text",
     ]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_usage_error_naming(&output, "--json-full-text");
 }

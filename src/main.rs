@@ -51,7 +51,6 @@ async fn run(command: Command) -> Result<String, error::AppError> {
             output,
         } => run_search_command(&question, &collection, limit, output).await,
         Command::Init { collection } => {
-            let read_env = |name: &str| std::env::var(name).ok();
             let env_file_path = config::default_env_file_path();
             let created =
                 init::run_init(&collection, db::ENDPOINT, read_env, &env_file_path).await?;
@@ -60,13 +59,20 @@ async fn run(command: Command) -> Result<String, error::AppError> {
     }
 }
 
-/// Prints the summary itself on failure, so it appears before the error line.
-async fn run_index_command(library: &Path, collection: &str) -> Result<String, error::AppError> {
-    let endpoints = endpoints::Endpoints {
+fn read_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn live_endpoints() -> endpoints::Endpoints<'static> {
+    endpoints::Endpoints {
         database: db::ENDPOINT,
         ollama: embed::ENDPOINT,
-    };
-    let read_env = |name: &str| std::env::var(name).ok();
+    }
+}
+
+/// Prints the summary itself on failure, so it appears before the error line.
+async fn run_index_command(library: &Path, collection: &str) -> Result<String, error::AppError> {
+    let endpoints = live_endpoints();
     let env_file_path = config::default_env_file_path();
     let report = index::run_index(
         library,
@@ -93,11 +99,7 @@ async fn run_search_command(
     limit: usize,
     output: search::OutputMode,
 ) -> Result<String, error::AppError> {
-    let endpoints = endpoints::Endpoints {
-        database: db::ENDPOINT,
-        ollama: embed::ENDPOINT,
-    };
-    let read_env = |name: &str| std::env::var(name).ok();
+    let endpoints = live_endpoints();
     let env_file_path = config::default_env_file_path();
     let hits = search::run_search(
         question,
