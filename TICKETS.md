@@ -131,3 +131,10 @@ commits on main.
 	- StartDate: 2026-12-10
 	- UserStory: As the researcher, I would like SurrealDB to start at login as a systemd user service, so searches from Claude Code work without me starting the database first.
 	- Notes: On 2026-12-10 `scripts/start-db.sh` runs `exec surreal start --bind 127.0.0.1:8420 surrealkv://~/.local/share/surrealdb` in the foreground; it stops when its terminal closes. Ollama already runs as a systemd service (`systemctl is-enabled ollama` -> enabled). The user chose a user service over the binary starting the database (2026-12-10, ACSRCH-00007 planning). The CLI keeps failing with its clear message when the server is down (the CLAUDE.md rule is unchanged). Related: ACSRCH-00001, ACSRCH-00007, ACSRCH-00012 (the unit must use the same address).
+
+- [ ] ACSRCH-00017
+	- Type: Bug
+	- Status: Backlog
+	- StartDate: 2026-12-10
+	- UserStory: As the researcher, I would like the database tests to pass on every run, so a red `cargo test` always means a real fault.
+	- Notes: On 2026-12-10 a loop of `cargo test --bin academia_search` failed 2 times in 43 runs, in a different test each time: `search::tests::empty_collection_returns_no_hits`, then `db::papers::tests::failed_replace_names_the_cause_and_keeps_the_old_paper` (panicked at `src/db/papers.rs:400`: `DatabaseUnreachable { endpoint: "ws://127.0.0.1:43875" }`). The next 3 full runs passed. No `src/` change since v0.6.1, so it predates ACSRCH-00007. Likely cause (read, not proven): `free_port()` (`src/db/test_server.rs:62`) binds port 0 and drops the listener, and only then does `TestServer::start` (`:17`) spawn `surreal` on that port. Two parallel tests can get the same port. The second `surreal` fails to bind (its stderr goes to null), its `wait_until_healthy` (`:40`) passes against the first server, and the first test's `Drop` then kills that server. `unused_endpoint()` (`:36`) uses the same `free_port()`, so a port meant to be unused can be taken too. Related: ACSRCH-00001, ACSRCH-00011.
