@@ -5,13 +5,17 @@ mod collection;
 mod config;
 mod db;
 mod embed;
+mod endpoints;
 mod error;
 mod fingerprint;
 mod index;
 mod init;
 mod schema;
+mod search;
 mod spans;
 mod styling_html;
+#[cfg(test)]
+mod test_support;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -52,7 +56,7 @@ async fn run(command: Command) -> Result<String, error::AppError> {
 
 /// Prints the summary itself on failure, so it appears before the error line.
 async fn run_index_command(library: &Path, collection: &str) -> Result<String, error::AppError> {
-    let endpoints = index::Endpoints {
+    let endpoints = endpoints::Endpoints {
         database: db::ENDPOINT,
         ollama: embed::ENDPOINT,
     };

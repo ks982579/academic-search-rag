@@ -1,0 +1,53 @@
+//! The `search` command: embed the question, run the hybrid query, return the hits.
+//!
+//! Flow: validate, connect, check the collection, embed the question, query. It never
+//! writes: no schema work, no inserts.
+
+use std::path::Path;
+
+use crate::collection::CollectionName;
+use crate::config::{CredentialSource, Credentials, load_credentials};
+use crate::db::{CONNECT_TIMEOUT, Database, SearchHit};
+use crate::embed::Embedder;
+use crate::endpoints::Endpoints;
+use crate::error::AppError;
+
+#[cfg(test)]
+mod tests;
+
+/// Each side of the hybrid query offers this many candidates per hit wanted, so rrf has
+/// rows to merge from both lists.
+const CANDIDATES_PER_HIT: usize = 5;
+
+// WP2 calls this from main (ACSRCH-00006); until then nothing outside tests does.
+#[allow(dead_code)]
+pub async fn run_search(
+    question: &str,
+    raw_collection: &str,
+    limit: usize,
+    endpoints: &Endpoints<'_>,
+    read_env: impl Fn(&str) -> Option<String>,
+    env_file_path: &Path,
+) -> Result<Vec<SearchHit>, AppError> {
+    // Cheapest checks first: bad input must fail before any connection or embedding.
+    let collection: CollectionName = CollectionName::parse(raw_collection)?;
+    if question.trim().is_empty() {
+        return Err(AppError::EmptyQuestion);
+    }
+    let (credentials, source): (Credentials, CredentialSource) =
+        load_credentials(read_env, env_file_path)?;
+    let database: Database =
+        Database::connect(endpoints.database, &credentials, &source, CONNECT_TIMEOUT).await?;
+    if !database.collection_exists(&collection).await? {
+        return Err(AppError::CollectionMissing {
+            name: collection.as_str().to_string(),
+        });
+    }
+    database.use_collection(&collection).await?;
+    let query_vector: Vec<f32> = Embedder::new(endpoints.ollama)
+        .embed_query(question)
+        .await?;
+    database
+        .hybrid_search(&query_vector, question, CANDIDATES_PER_HIT * limit, limit)
+        .await
+}

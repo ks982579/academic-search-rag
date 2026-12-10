@@ -55,6 +55,12 @@ pub enum AppError {
     )]
     EmbeddingInputTooLong { index: usize, chars: usize },
 
+    #[error("Question is {chars} characters, more than the embedding model can read.")]
+    QuestionTooLong { chars: usize },
+
+    #[error("Question is empty. Give the words to search for.")]
+    EmptyQuestion,
+
     #[error("Ollama embedding failed with status {status}: {message}")]
     EmbeddingFailed { status: u16, message: String },
 

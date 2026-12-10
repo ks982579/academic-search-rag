@@ -1,0 +1,363 @@
+use super::*;
+use crate::collection::CollectionName;
+use crate::config::{CredentialSource, Credentials};
+use crate::db::test_server::TestServer;
+use crate::db::{CONNECT_TIMEOUT, Database, PaperRecord, PassageRecord};
+use crate::embed::stub_server::{Canned, StubOllama, unused_endpoint};
+use crate::init::run_init;
+use crate::schema::EMBEDDING_DIMENSIONS;
+use crate::test_support::{env, no_env_file};
+
+const TOO_LONG_BODY: &str = r#"{"error":"the input length exceeds the context length"}"#;
+
+/// Unit vector: never zero, so cosine distance is defined. Different hot indexes are
+/// orthogonal (distance 1.0).
+fn one_hot(hot_index: usize) -> Vec<f32> {
+    let mut vector = vec![0.0_f32; EMBEDDING_DIMENSIONS];
+    vector[hot_index] = 1.0;
+    vector
+}
+
+/// Close to `one_hot(0)`; a larger `step` is farther from the query.
+fn near_query(step: usize) -> Vec<f32> {
+    let mut vector = one_hot(0);
+    vector[10 + step] = 0.01 * (step as f32 + 1.0);
+    vector
+}
+
+fn query_reply(vector: &[f32]) -> Canned {
+    let body = serde_json::json!({ "embeddings": [vector] }).to_string();
+    Canned::reply(200, &body)
+}
+
+fn stub_answering(vector: &[f32]) -> StubOllama {
+    StubOllama::start(vec![query_reply(vector)])
+}
+
+struct Fixture {
+    server: TestServer,
+}
+
+impl Fixture {
+    async fn with_collections(names: &[&str]) -> Self {
+        let server = TestServer::start("t", "t");
+        for name in names {
+            run_init(name, &server.endpoint(), env(), &no_env_file())
+                .await
+                .unwrap();
+        }
+        Self { server }
+    }
+
+    async fn open(&self, collection: &str) -> Database {
+        let credentials = Credentials {
+            username: "t".to_string(),
+            password: "t".to_string(),
+        };
+        let source = CredentialSource::ProcessEnvironment;
+        let database = Database::connect(
+            &self.server.endpoint(),
+            &credentials,
+            &source,
+            CONNECT_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let name = CollectionName::parse(collection).unwrap();
+        database.use_collection(&name).await.unwrap();
+        database
+    }
+
+    /// One paper holding one passage per `(text, embedding)` pair.
+    async fn add_paper(&self, collection: &str, folder: &str, passages: Vec<(&str, Vec<f32>)>) {
+        let paper = PaperRecord {
+            folder: folder.to_string(),
+            content_sha256: "h".to_string(),
+            title: format!("Title of {folder}"),
+            authors: vec!["Ada Lovelace".to_string(), "Alan Turing".to_string()],
+            year: Some(2021),
+        };
+        let records: Vec<PassageRecord> = passages
+            .into_iter()
+            .enumerate()
+            .map(|(position, (text, embedding))| PassageRecord {
+                section: "2 Method".to_string(),
+                text: text.to_string(),
+                position,
+                embedding,
+            })
+            .collect();
+        let database = self.open(collection).await;
+        database.replace_paper(&paper, &records).await.unwrap();
+    }
+
+    async fn search(
+        &self,
+        question: &str,
+        collection: &str,
+        limit: usize,
+        ollama: &str,
+    ) -> Result<Vec<SearchHit>, AppError> {
+        let database_endpoint: String = self.server.endpoint();
+        let endpoints = Endpoints {
+            database: &database_endpoint,
+            ollama,
+        };
+        run_search(
+            question,
+            collection,
+            limit,
+            &endpoints,
+            env(),
+            &no_env_file(),
+        )
+        .await
+    }
+
+    /// Texts of the hits, in order.
+    async fn texts(&self, question: &str, limit: usize, vector: &[f32]) -> Vec<String> {
+        let stub = stub_answering(vector);
+        let hits = self
+            .search(question, "thesis", limit, &stub.endpoint)
+            .await
+            .unwrap();
+        hits.into_iter().map(|hit| hit.text).collect()
+    }
+
+    /// Eleven passages near the query that share no word with the questions below.
+    /// With limit 2 (ten candidates a side) they fill the vector side, so another
+    /// passage can only be a hit through the keyword side.
+    async fn add_fillers(&self) {
+        let fillers: Vec<(&str, Vec<f32>)> = (0..11)
+            .map(|step| ("alpha beta gamma", near_query(step)))
+            .collect();
+        self.add_paper("thesis", "/lib/fillers", fillers).await;
+    }
+}
+
+#[tokio::test]
+async fn keyword_only_passage_is_found() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture.add_fillers().await;
+    let far_vector = one_hot(5);
+    fixture
+        .add_paper("thesis", "/lib/kw", vec![("MathSpeak rules", far_vector)])
+        .await;
+    let texts = fixture.texts("MathSpeak", 2, &one_hot(0)).await;
+    assert!(texts.contains(&"MathSpeak rules".to_string()), "{texts:?}");
+}
+
+#[tokio::test]
+async fn vector_only_passage_is_found() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture
+        .add_paper(
+            "thesis",
+            "/lib/vec",
+            vec![
+                ("cats sleep all day", one_hot(0)),
+                ("dogs bark", one_hot(7)),
+            ],
+        )
+        .await;
+    let texts = fixture.texts("zebra", 1, &one_hot(0)).await;
+    assert_eq!(texts, ["cats sleep all day"]);
+}
+
+#[tokio::test]
+async fn passage_on_both_sides_ranks_first() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture
+        .add_paper(
+            "thesis",
+            "/lib/both",
+            vec![
+                ("zebra stripes", near_query(1)),
+                ("cats sleep all day", near_query(0)),
+                ("zebra herds", one_hot(9)),
+            ],
+        )
+        .await;
+    let texts = fixture.texts("zebra", 3, &one_hot(0)).await;
+    assert_eq!(texts[0], "zebra stripes", "{texts:?}");
+    assert_eq!(texts.len(), 3);
+}
+
+#[tokio::test]
+async fn partial_word_question_matches_by_keyword() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture.add_fillers().await;
+    fixture
+        .add_paper("thesis", "/lib/kw", vec![("zebra herds", one_hot(5))])
+        .await;
+    // Only "zebra" is in the passage; an AND match would return nothing.
+    let texts = fixture
+        .texts("what is the zebra count", 2, &one_hot(0))
+        .await;
+    assert!(texts.contains(&"zebra herds".to_string()), "{texts:?}");
+}
+
+#[tokio::test]
+async fn returns_at_most_limit_best_first() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let passages: Vec<(&str, Vec<f32>)> = vec![
+        ("third", near_query(2)),
+        ("first", near_query(0)),
+        ("fifth", near_query(4)),
+        ("second", near_query(1)),
+        ("fourth", near_query(3)),
+    ];
+    fixture.add_paper("thesis", "/lib/many", passages).await;
+    let texts = fixture.texts("zebra", 3, &one_hot(0)).await;
+    assert_eq!(texts, ["first", "second", "third"]);
+}
+
+#[tokio::test]
+async fn reads_only_the_named_collection() {
+    let fixture = Fixture::with_collections(&["thesis", "other"]).await;
+    fixture
+        .add_paper("thesis", "/lib/a", vec![("in thesis", one_hot(0))])
+        .await;
+    fixture
+        .add_paper("other", "/lib/b", vec![("in other", one_hot(0))])
+        .await;
+    let texts = fixture.texts("zebra", 10, &one_hot(0)).await;
+    assert_eq!(texts, ["in thesis"]);
+}
+
+#[tokio::test]
+async fn blank_question_fails_before_connecting() {
+    let dead_database: String = TestServer::unused_endpoint();
+    let dead_ollama: String = unused_endpoint();
+    let endpoints = Endpoints {
+        database: &dead_database,
+        ollama: &dead_ollama,
+    };
+    for blank in ["", "   \n\t"] {
+        let result = run_search(blank, "thesis", 10, &endpoints, env(), &no_env_file()).await;
+        assert_eq!(result.unwrap_err(), AppError::EmptyQuestion);
+    }
+}
+
+#[tokio::test]
+async fn bad_collection_name_fails_before_connecting() {
+    let dead_database: String = TestServer::unused_endpoint();
+    let dead_ollama: String = unused_endpoint();
+    let endpoints = Endpoints {
+        database: &dead_database,
+        ollama: &dead_ollama,
+    };
+    let result = run_search("zebra", "Bad Name", 10, &endpoints, env(), &no_env_file()).await;
+    assert!(matches!(
+        result.unwrap_err(),
+        AppError::InvalidCollectionName { .. }
+    ));
+}
+
+#[tokio::test]
+async fn missing_collection_is_named() {
+    let fixture = Fixture::with_collections(&[]).await;
+    let stub = stub_answering(&one_hot(0));
+    let error = fixture
+        .search("zebra", "thesis", 10, &stub.endpoint)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::CollectionMissing {
+            name: "thesis".to_string()
+        }
+    );
+    assert!(stub.request_bodies().is_empty(), "Ollama must not be asked");
+}
+
+#[tokio::test]
+async fn too_long_question_counts_question_chars() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let stub = StubOllama::start(vec![Canned::reply(400, TOO_LONG_BODY)]);
+    let question: String = "word ".repeat(1000);
+    let error = fixture
+        .search(&question, "thesis", 10, &stub.endpoint)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::QuestionTooLong {
+            chars: question.chars().count()
+        }
+    );
+}
+
+#[tokio::test]
+async fn empty_collection_returns_no_hits() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let stub = stub_answering(&one_hot(0));
+    let hits = fixture
+        .search("zebra", "thesis", 10, &stub.endpoint)
+        .await
+        .unwrap();
+    assert_eq!(hits, vec![]);
+}
+
+#[tokio::test]
+async fn database_down_is_unreachable() {
+    let dead_database: String = TestServer::unused_endpoint();
+    let stub = stub_answering(&one_hot(0));
+    let endpoints = Endpoints {
+        database: &dead_database,
+        ollama: &stub.endpoint,
+    };
+    let error = run_search("zebra", "thesis", 10, &endpoints, env(), &no_env_file())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::DatabaseUnreachable {
+            endpoint: dead_database
+        }
+    );
+}
+
+#[tokio::test]
+async fn ollama_down_is_unreachable() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    let dead_ollama: String = unused_endpoint();
+    let error = fixture
+        .search("zebra", "thesis", 10, &dead_ollama)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, AppError::OllamaUnreachable { .. }),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn every_hit_field_is_filled() {
+    let fixture = Fixture::with_collections(&["thesis"]).await;
+    fixture
+        .add_paper(
+            "thesis",
+            "/lib/full",
+            vec![
+                ("first", one_hot(3)),
+                ("zebra line\nsecond line", one_hot(0)),
+            ],
+        )
+        .await;
+    let stub = stub_answering(&one_hot(0));
+    let hits = fixture
+        .search("zebra", "thesis", 1, &stub.endpoint)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit: &SearchHit = &hits[0];
+    assert_eq!(hit.title, "Title of /lib/full");
+    assert_eq!(hit.authors, ["Ada Lovelace", "Alan Turing"]);
+    assert_eq!(hit.year, Some(2021));
+    assert_eq!(hit.section, "2 Method");
+    assert_eq!(hit.folder, "/lib/full");
+    assert_eq!(hit.text, "zebra line\nsecond line");
+    assert_eq!(hit.position, 1);
+    assert!(hit.score > 0.0, "{}", hit.score);
+}

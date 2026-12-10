@@ -19,8 +19,6 @@ pub const BATCH_SIZE: usize = 16;
 pub const CONTEXT_TOKENS: u32 = 8192;
 /// A cold model load takes about 10 s.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-// Used by search (ACSRCH-00006).
-#[allow(dead_code)]
 pub const QUERY_TASK: &str = "Given a researcher's question about academic papers, retrieve passages that answer the question";
 
 pub struct Embedder {
@@ -53,11 +51,12 @@ impl Embedder {
         Ok(vectors)
     }
 
-    // Used by search (ACSRCH-00006).
-    #[allow(dead_code)]
     pub async fn embed_query(&self, question: &str) -> Result<Vec<f32>, AppError> {
         let prefixed: String = format!("Instruct: {QUERY_TASK}\nQuery:{question}");
-        let mut vectors: Vec<Vec<f32>> = self.embed_passages(&[prefixed]).await?;
+        let mut vectors: Vec<Vec<f32>> = self
+            .embed_passages(&[prefixed])
+            .await
+            .map_err(|error| count_question_only(error, question))?;
         Ok(vectors.remove(0))
     }
 
@@ -97,6 +96,16 @@ impl Embedder {
             status: HTTP_BAD_REQUEST,
             message: "batch exceeded the context length but no single input did".to_string(),
         })
+    }
+}
+
+/// The model read the instruction prefix too; the user only typed the question.
+fn count_question_only(error: AppError, question: &str) -> AppError {
+    match error {
+        AppError::EmbeddingInputTooLong { .. } => AppError::QuestionTooLong {
+            chars: question.chars().count(),
+        },
+        other => other,
     }
 }
 
