@@ -31,6 +31,8 @@ flowchart LR
     search --> embed
     search --> db
     search --> output[search: text / json]
+    skill[skills/academia-search: Claude Code] -->|academia_search search --json| cli
+    skill -->|rg phrase| paper[(paper.md, read only)]
 ```
 
 ## Module map
@@ -81,6 +83,10 @@ flowchart LR
 | `src/search/sample.rs`, `src/test_support.rs` | Test only: a `SearchHit` builder; `env`, `no_env_file` credentials helpers shared by `index` and `search` tests |
 | `src/error.rs` | `AppError`: one variant per failure, user-facing messages |
 | `tests/cli.rs` | Runs the built binary: exit codes and stderr |
+| `skills/academia-search/SKILL.md` | Claude Code skill. Runs `academia_search search ... --json`, quotes lines found with `rg -n -F -C 3` in the hit's `paper`, cites from the JSON fields only. `allowed-tools: Bash(academia_search search *) Bash(rg *)` |
+| `scripts/install.sh` | `cargo build --release`; `install -m 755` into `--bin-dir` (`~/.local/bin`); `ln -sfn` the skill dir into `--skills-dir` (`~/.claude/skills`). Replaces only its own or a dangling link; anything else at the skill path exits 1 |
+| `tests/skill.rs` | SKILL.md frontmatter; every `academia_search search` line in its code blocks runs through the built binary with collection `Bad Name` and must pass clap (exit 1, not 2) |
+| `tests/install.rs` | Installer into temp folders; release-build tests `#[ignore]`d |
 
 ## Data flow
 
@@ -135,6 +141,13 @@ Vectors (`embed::Embedder`; `embed_passages` called by `index`, `embed_query` by
 3. A batch refused as too long is re-sent one input at a time; the first refused input becomes `EmbeddingInputTooLong { index, chars }`, `index` counted over the whole call.
 4. Each reply must hold one vector per input, each `EMBEDDING_DIMENSIONS` long; otherwise `EmbeddingShape`. Vectors are used as Ollama returns them (already unit length).
 
+Skill (`skills/academia-search/SKILL.md`, run by Claude Code in any folder):
+
+1. Collection: first word of the input; asks when it is missing or the tool says it does not exist.
+2. Up to 3 `academia_search search '<question>' --collection <name> --json` calls, one per Bash call (the `allowed-tools` prefix must match).
+3. Quotes: a 4 to 8 word phrase from a preview, `rg -n -F -C 3 '<phrase>' '<paper>'`. No search re-run: `--limit` sets the candidate pool (`CANDIDATES_PER_HIT` x limit), so a re-run with another limit can reorder hits.
+4. Errors: exit 1 is shown and stops (except empty or too-long question: one retry); exit 2 is fixed once.
+
 ## Third-party wrappers
 
 Each third-party package is used only through its wrapper
@@ -173,3 +186,6 @@ Each third-party package is used only through its wrapper
 - Two currency `$` in one paragraph pair up as math: fewer sentence split points, and styling tags between them stay.
 - Front matter authors without `;` are split on `,` and ` and `: a single `Last, First` becomes two names. No folder relies on it today (all with authors have a `.ris` or `.bib`).
 - `cargo test` needs `surreal` on `PATH` and a 16 MiB thread stack (`.cargo/config.toml`).
+- The skill calls the installed binary: after a release it stays old until `scripts/install.sh` runs again. Moving the repo breaks the skill link and the baked-in `.env` path.
+- `allowed-tools` pre-approves any `rg` command, `rg --pre <program>` included (user's choice, ACSRCH-00007).
+- The skill's prose rules (citations, error handling) have no automatic test; `tests/skill.rs` checks only its frontmatter and command flags.

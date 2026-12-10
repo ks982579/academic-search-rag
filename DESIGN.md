@@ -84,6 +84,10 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-10 | Text the tool adds to output is ASCII (`...`, `et al.`, `n.d.`, `Section:`); paper data prints as stored | User: "please use ASCII characters in the terminal where possible and not unicode" | ACSRCH-00006 |
 | 2026-12-10 | JSON fields `rank, score, title, authors (all), year (or null), section, folder, paper, position, text`, compact on one line | Contract for the ACSRCH-00007 skill. `position` lets a caller find neighbouring passages; `score` shows how close the cut was | ACSRCH-00006 |
 | 2026-12-10 | `--limit` 1 to 100, default 10; checked by clap and again by `run_search` | rrf rejects 0 ("limit must be at least 1"); a second caller (the skill) must not reach the database with a bad limit | ACSRCH-00006 |
+| 2026-12-10 | Skill source in the repo (`skills/academia-search/`); `scripts/install.sh` copies the release binary to `~/.local/bin` (no sudo) and links the skill into `~/.claude/skills` | User: "I think we need an installer script first ... getting the binary on the PATH so the session can access the tool through a command line easily." Personal skills load in every project; a symlink keeps one versioned copy | ACSRCH-00007 |
+| 2026-12-10 | Skill quotes with `rg -n -F -C 3 '<phrase>' '<paper>'`, pre-approved as `Bash(rg *)`; no search re-run for full text | User: "calling the RAG again would give way more context than what the session needs". A re-run with a smaller `--limit` can reorder hits (candidates = 5 x limit). User accepted that `Bash(rg *)` also allows `rg --pre` | ACSRCH-00007 |
+| 2026-12-10 | Skill collection: first word of its input; asks when missing or unknown; no default name | User's choice. CLAUDE.md: the collection name is an argument | ACSRCH-00007 |
+| 2026-12-10 | SurrealDB still started by the user, not the binary; a systemd user service is planned (ACSRCH-00016) | User's choice over the binary starting it. Two searches at once could both try to start SurrealKV, which allows one process | ACSRCH-00007 |
 
 ## 6. Open questions
 

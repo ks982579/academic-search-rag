@@ -8,6 +8,11 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code skill `academia-search`: Claude runs `search --json` on a named collection, quotes lines found with `rg` in the paper, and cites title, authors, year, section and path (ACSRCH-00007).
+- `scripts/install.sh`: builds the release binary into `~/.local/bin` and links the skill into `~/.claude/skills`; re-run after each release (ACSRCH-00007).
+
 ## [0.6.1] - 2026-12-10
 
 ### Added
