@@ -2,10 +2,12 @@
 //! (the last one repeats) and records each request body.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+use crate::test_ports::{bind_listener, reserve_port};
 
 pub enum Canned {
     Reply {
@@ -43,7 +45,7 @@ impl StubOllama {
             !canned.is_empty(),
             "StubOllama needs at least one canned reply"
         );
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub port");
+        let listener = bind_listener();
         let endpoint = format!("http://{}", listener.local_addr().expect("stub address"));
         let state = Arc::new(Mutex::new(State {
             canned,
@@ -67,8 +69,7 @@ impl StubOllama {
 
 /// An endpoint nothing listens on: bind a port, then release it.
 pub fn unused_endpoint() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind probe port");
-    format!("http://{}", listener.local_addr().expect("probe address"))
+    format!("http://127.0.0.1:{}", reserve_port())
 }
 
 fn serve(stream: TcpStream, state: &Mutex<State>) {

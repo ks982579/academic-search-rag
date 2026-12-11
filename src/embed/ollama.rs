@@ -355,7 +355,7 @@ mod tests {
     // Fills the listen queue so further connects hang in the handshake.
     #[tokio::test]
     async fn connect_phase_timeout_is_unreachable_not_timeout() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::test_ports::bind_listener();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let _queued: Vec<std::net::TcpStream> = (0..1024)
             .map_while(|_| {

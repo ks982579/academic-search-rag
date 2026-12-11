@@ -144,7 +144,6 @@ fn translate_query_error(error: surrealdb::Error, endpoint: &str) -> AppError {
 mod tests {
     use super::test_server::TestServer;
     use super::*;
-    use std::net::TcpListener;
     use std::time::Instant;
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -187,7 +186,7 @@ mod tests {
 
     #[tokio::test]
     async fn connect_to_silent_listener_times_out_as_unreachable() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::test_ports::bind_listener();
         let endpoint = format!("ws://{}", listener.local_addr().unwrap());
         let source = CredentialSource::ProcessEnvironment;
         let login = credentials("t", "t");

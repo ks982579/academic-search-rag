@@ -1,9 +1,11 @@
 //! Spawns a throwaway `surreal` server on a free port. Never touches port 8420.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::test_ports::reserve_port;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -15,7 +17,7 @@ pub struct TestServer {
 
 impl TestServer {
     pub fn start(username: &str, password: &str) -> Self {
-        let port: u16 = free_port();
+        let port: u16 = reserve_port();
         let child: Child = Command::new("surreal")
             .args(["start", "--bind", &format!("127.0.0.1:{port}")])
             .args(["-u", username, "-p", password, "memory"])
@@ -34,7 +36,7 @@ impl TestServer {
 
     /// A port nothing listens on.
     pub fn unused_endpoint() -> String {
-        format!("ws://127.0.0.1:{}", free_port())
+        format!("ws://127.0.0.1:{}", reserve_port())
     }
 
     fn wait_until_healthy(&self) {
@@ -57,11 +59,6 @@ impl Drop for TestServer {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free port");
-    listener.local_addr().expect("local address").port()
 }
 
 fn health_check_returns_ok(port: u16) -> bool {
