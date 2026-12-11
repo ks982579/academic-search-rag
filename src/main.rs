@@ -15,6 +15,8 @@ mod search;
 mod spans;
 mod styling_html;
 #[cfg(test)]
+mod test_ports;
+#[cfg(test)]
 mod test_support;
 
 use std::path::Path;
