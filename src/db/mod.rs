@@ -186,7 +186,7 @@ mod tests {
 
     #[tokio::test]
     async fn connect_to_silent_listener_times_out_as_unreachable() {
-        let listener = crate::test_ports::bind_listener();
+        let listener: std::net::TcpListener = crate::test_ports::bind_listener();
         let endpoint = format!("ws://{}", listener.local_addr().unwrap());
         let source = CredentialSource::ProcessEnvironment;
         let login = credentials("t", "t");

@@ -4,7 +4,6 @@
 //! client socket (ours or another program's) can hold one. Binding port 0 would not
 //! give that: it draws from the same range as client sockets.
 
-use std::collections::HashSet;
 use std::net::TcpListener;
 use std::sync::{Mutex, MutexGuard};
 
@@ -12,12 +11,13 @@ const LOW_PORT_START: u16 = 20_000;
 const LOW_PORT_END: u16 = 32_767;
 const PORT_COUNT: u32 = (LOW_PORT_END - LOW_PORT_START) as u32 + 1;
 const MAX_BIND_TRIES: usize = 10_000;
-// Spreads the starting point of concurrent test processes.
+// Prime and coprime with PORT_COUNT (2^5 * 3 * 7 * 19), so process ids less than
+// PORT_COUNT apart start at different offsets.
 const PROCESS_OFFSET_STRIDE: u32 = 997;
 
 struct Registry {
-    handed_out: HashSet<u16>,
-    next_offset: u32,
+    start_offset: u32,
+    handed_out_count: u32,
 }
 
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
@@ -44,17 +44,24 @@ fn next_unhanded_port() -> u16 {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let registry: &mut Registry = guard.get_or_insert_with(|| Registry {
-        handed_out: HashSet::new(),
-        next_offset: std::process::id().wrapping_mul(PROCESS_OFFSET_STRIDE) % PORT_COUNT,
+        start_offset: std::process::id().wrapping_mul(PROCESS_OFFSET_STRIDE) % PORT_COUNT,
+        handed_out_count: 0,
     });
-    for _ in 0..PORT_COUNT {
-        let port: u16 = LOW_PORT_START + registry.next_offset as u16;
-        registry.next_offset = (registry.next_offset + 1) % PORT_COUNT;
-        if registry.handed_out.insert(port) {
-            return port;
-        }
+    let port: Option<u16> = port_at(registry.start_offset, registry.handed_out_count);
+    registry.handed_out_count += 1;
+    // Past PORT_COUNT the walk would wrap and reuse ports, so stop instead.
+    port.unwrap_or_else(|| {
+        panic!("all ports in {LOW_PORT_START}..={LOW_PORT_END} were already handed out")
+    })
+}
+
+/// The port for the `handed_out_count`-th hand-out; `None` once the range is used up.
+fn port_at(start_offset: u32, handed_out_count: u32) -> Option<u16> {
+    if handed_out_count >= PORT_COUNT {
+        return None;
     }
-    panic!("all ports in {LOW_PORT_START}..={LOW_PORT_END} were already handed out");
+    let offset: u32 = (start_offset + handed_out_count) % PORT_COUNT;
+    Some(LOW_PORT_START + offset as u16)
 }
 
 #[cfg(test)]
@@ -63,7 +70,7 @@ mod tests {
     use std::collections::HashSet;
 
     const MIXED_CALLS: usize = 2_000;
-    const LISTENER_TRIES: usize = 2_000;
+    const RESERVED_PORT_SAMPLE: usize = 200;
 
     #[test]
     fn ports_handed_out_in_one_run_are_distinct() {
@@ -96,6 +103,7 @@ mod tests {
             .expect("number")
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn handed_out_ports_lie_below_the_os_ephemeral_range() {
         let ephemeral_start: u16 = ephemeral_range_start();
@@ -103,27 +111,27 @@ mod tests {
             LOW_PORT_END < ephemeral_start,
             "range constants overlap the OS range"
         );
-        let ports: Vec<u16> = (0..200).map(|_| reserve_port()).collect();
+        let ports: Vec<u16> = (0..RESERVED_PORT_SAMPLE).map(|_| reserve_port()).collect();
         let kept: TcpListener = bind_listener();
-        let all = ports
+        let all: Vec<u16> = ports
             .iter()
             .copied()
-            .chain([kept.local_addr().expect("address").port()]);
+            .chain([kept.local_addr().expect("address").port()])
+            .collect();
         for port in all {
             assert!(port < ephemeral_start, "port {port} is in the OS range");
         }
     }
 
     #[test]
-    fn listener_never_gets_a_reserved_port() {
-        let reserved: u16 = reserve_port();
-        let mut collisions: usize = 0;
-        for _ in 0..LISTENER_TRIES {
-            let listener: TcpListener = bind_listener();
-            if listener.local_addr().expect("address").port() == reserved {
-                collisions += 1;
-            }
-        }
-        assert_eq!(collisions, 0, "listener got the reserved port {reserved}");
+    fn the_range_is_walked_once_then_refused() {
+        let start_offset: u32 = PORT_COUNT - 1;
+        assert_eq!(port_at(start_offset, 0), Some(LOW_PORT_END));
+        assert_eq!(port_at(start_offset, 1), Some(LOW_PORT_START));
+        assert_eq!(
+            port_at(start_offset, PORT_COUNT - 1),
+            Some(LOW_PORT_END - 1)
+        );
+        assert_eq!(port_at(start_offset, PORT_COUNT), None);
     }
 }

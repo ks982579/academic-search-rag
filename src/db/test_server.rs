@@ -1,7 +1,7 @@
 //! Spawns a throwaway `surreal` server on a free port. Never touches port 8420.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,9 @@ impl TestServer {
         Self::start_on_ports(username, password, reserve_port)
     }
 
-    /// `next_port` is a seam: a test can hand in a port that is already taken.
+    /// Spawns `surreal` on ports from `next_port` (a seam: a test can hand in a taken
+    /// port). Up to MAX_START_ATTEMPTS spawns when it exits early; panics after that,
+    /// or when a running server is not healthy within STARTUP_TIMEOUT.
     fn start_on_ports(username: &str, password: &str, mut next_port: impl FnMut() -> u16) -> Self {
         let mut ports_tried: Vec<u16> = Vec::new();
         for _ in 0..MAX_START_ATTEMPTS {
@@ -33,7 +35,9 @@ impl TestServer {
                 return server;
             }
         }
-        panic!("surreal exited on every start attempt; ports tried: {ports_tried:?}");
+        panic!(
+            "surreal exited on every start attempt; ports tried: {ports_tried:?} (stderr suppressed; run `surreal start` by hand to see why)"
+        );
     }
 
     fn spawn(username: &str, password: &str, port: u16) -> Self {
@@ -88,7 +92,10 @@ impl Drop for TestServer {
 }
 
 fn health_check_returns_ok(port: u16) -> bool {
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(
+        &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        HEALTH_IO_TIMEOUT,
+    ) else {
         return false;
     };
     // A holder that accepts but never answers must not hang the poll.
@@ -111,13 +118,14 @@ mod tests {
 
     #[test]
     fn start_moves_to_a_new_port_when_the_first_is_taken() {
-        let holder = bind_listener();
+        let holder: TcpListener = bind_listener();
         let taken: u16 = holder.local_addr().expect("address").port();
         let mut offered: Vec<u16> = vec![taken];
-        let server = TestServer::start_on_ports("root", "root", || match offered.pop() {
-            Some(port) => port,
-            None => reserve_port(),
-        });
+        let server: TestServer =
+            TestServer::start_on_ports("root", "root", || match offered.pop() {
+                Some(port) => port,
+                None => reserve_port(),
+            });
         assert_ne!(server.port, taken);
         assert!(health_check_returns_ok(server.port));
     }
