@@ -134,7 +134,7 @@ commits on main.
 
 - [ ] ACSRCH-00017
 	- Type: Bug
-	- Status: Planned
+	- Status: In Progress
 	- StartDate: 2026-12-10
 	- UserStory: As the researcher, I would like the database tests to pass on every run, so a red `cargo test` always means a real fault.
 	- Notes: On 2026-12-10 a loop of `cargo test --bin academia_search` failed 2 times in 43 runs, in a different test each time: `search::tests::empty_collection_returns_no_hits`, then `db::papers::tests::failed_replace_names_the_cause_and_keeps_the_old_paper` (panicked at `src/db/papers.rs:400`: `DatabaseUnreachable { endpoint: "ws://127.0.0.1:43875" }`). The next 3 full runs passed. No `src/` change since v0.6.1, so it predates ACSRCH-00007. Cause (observed 2026-12-11 with a logging `surreal` wrapper on PATH): `TestServer::start` (`src/db/test_server.rs:17`) takes a port from `free_port()` (`:62`), which binds port 0 and releases it, then spawns `surreal`. In that window another in-process socket took the port (failed run: port 44839 given to one `surreal` only; it exited `Address already in use (os error 98)`). `wait_until_healthy` (`:40`) still passed: `StubOllama` (`src/embed/stub_server.rs:74`) answers any request, `GET /health` included, with its next canned reply. Both `unused_endpoint()` functions use the same bind-then-release. Bind-then-release repeats ports often: 137 repeats in 2,000 calls (Python, same machine). Failure rate about 1 run in 15 (3 in 49). Related: ACSRCH-00001, ACSRCH-00011.
