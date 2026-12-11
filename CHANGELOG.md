@@ -8,6 +8,10 @@ below 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo test` no longer fails at random with `DatabaseUnreachable`: test servers and stubs get ports 20000-32767, each port once per run, and a test server that loses its port restarts on another (ACSRCH-00017).
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

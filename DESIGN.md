@@ -88,6 +88,7 @@ The user (one person), from the terminal, and Claude Code through a skill.
 | 2026-12-10 | Skill quotes with `rg -n -F -C 3 '<phrase>' '<paper>'`, pre-approved as `Bash(rg *)`; no search re-run for full text | User: "calling the RAG again would give way more context than what the session needs". A re-run with a smaller `--limit` can reorder hits (candidates = 5 x limit). User accepted that `Bash(rg *)` also allows `rg --pre` | ACSRCH-00007 |
 | 2026-12-10 | Skill collection: first word of its input; asks when missing or unknown; no default name | User's choice. CLAUDE.md: the collection name is an argument | ACSRCH-00007 |
 | 2026-12-10 | SurrealDB still started by the user, not the binary; a systemd user service is planned (ACSRCH-00016) | User's choice over the binary starting it. Two searches at once could both try to start SurrealKV, which allows one process | ACSRCH-00007 |
+| 2026-12-11 | Test ports from 20000-32767, each once per run; a test server that exits on start retries on a new port (max 3) | User: "Low range + retry". Bind-then-release reused ports (137 repeats in 2,000) and client sockets take ports from 32768-60999; both made `surreal` lose its port (about 1 run in 15). After: 0 failures in 90 runs | ACSRCH-00017 |
 
 ## 6. Open questions
 

@@ -48,7 +48,8 @@ flowchart LR
 | `src/db/mod.rs` | `Database` facade over `surrealdb`: connect with timeout, sign in, run script |
 | `src/db/papers.rs` | `use_collection`, `collection_exists` (`INFO FOR NS`), `list_papers`, `replace_paper` (one transaction: delete old passages and paper, create both), `remove_paper`. `StoredPaper`, `PaperRecord`, `PassageRecord` are project types; `SurrealValue` rows stay private. Writes retry a transaction conflict up to `MAX_WRITE_ATTEMPTS` (3) |
 | `src/db/root_cause.rs` | `pick_root_cause`: the first error that is not "not executed" or "cancelled"; used instead of the SDK's `check()`. `should_retry` |
-| `src/db/test_server.rs` | Test only: spawns `surreal start memory` on a free port |
+| `src/db/test_server.rs` | Test only: spawns `surreal start memory` on a port from `test_ports::reserve_port`; ready when `/health` answers 200; restarts on a new port when `surreal` exits (`MAX_START_ATTEMPTS` 3) |
+| `src/test_ports.rs` | Test only: every test port comes from 20000-32767, below the OS range for outgoing connections (32768-60999 here), walked once per run from a pid-based offset; `reserve_port` (released) and `bind_listener` (kept). No test binds port 0 |
 | `src/schema.rs`, `src/schema.surql` | Collection schema, `NAMESPACE`, `EMBEDDING_DIMENSIONS` |
 | `src/citation/mod.rs` | `CitationFields` per source, `SourceError`, `clean_title` (whitespace collapse over `styling_html::strip_styling_html`) |
 | `src/styling_html.rs` | The one styling-HTML cleaner, used by `citation` and `chunk`. `strip_styling_html` removes `br sup sub mark u b i em strong span p div font scp` tags (tag = name then `>`, `/>` or `name=` attributes; one line) and nested `<!-- -->` comments outside inline code and math; `<br>` → space. Other tag-shaped text (`<eos>`, SSML, MathML, `a <b then`) stays |
@@ -66,7 +67,7 @@ flowchart LR
 | `src/chunk/sentences.rs` | `split_sentences`: `.`/`?`/`!` + space + capital, digit, `(` or `$`; not inside `$…$`, after an abbreviation, or after a list number |
 | `src/embed/mod.rs` | `Embedder`: `embed_passages` (batches of `BATCH_SIZE` = 16, input order kept), `embed_query` (`Instruct: {QUERY_TASK}\nQuery:{question}`); shape check against `EMBEDDING_DIMENSIONS`; finds the too-long input by re-sending one at a time. `ENDPOINT` `http://127.0.0.1:11434`, `MODEL`, `CONTEXT_TOKENS` 8,192, `REQUEST_TIMEOUT` 120 s |
 | `src/embed/ollama.rs` | `OllamaClient` facade over `reqwest`: one `/api/embed` request (`truncate: false`, `num_ctx`), no proxy, `CONNECT_TIMEOUT` 5 s. Maps refused or connect timeout → unreachable; request timeout; 404 with Ollama's `not found` JSON → model missing; 400 context overflow → `EmbedReply::InputTooLong`; other status → failed |
-| `src/embed/stub_server.rs` | Test only: canned-reply HTTP server on a free port; records request bodies |
+| `src/embed/stub_server.rs` | Test only: canned-reply HTTP server on a `test_ports::bind_listener` port; answers any request, `/health` too, with its next reply; records request bodies |
 | `src/fingerprint.rs` | `sha256_hex(parts)`: each part length-prefixed, lower-case hex. The only module that imports `sha2` |
 | `src/index/mod.rs` | `run_index`: the `index` command. `outcome_of` turns an `IndexReport` into the stdout summary and the exit error |
 | `src/index/walk.rs` | `find_paper_folders`: direct children, no dot names, holding `paper.md`. A folder whose `paper.md` cannot be checked (not "not found") is kept, so it fails visibly instead of being removed |
@@ -186,6 +187,7 @@ Each third-party package is used only through its wrapper
 - Two currency `$` in one paragraph pair up as math: fewer sentence split points, and styling tags between them stay.
 - Front matter authors without `;` are split on `,` and ` and `: a single `Last, First` becomes two names. No folder relies on it today (all with authors have a `.ris` or `.bib`).
 - `cargo test` needs `surreal` on `PATH` and a 16 MiB thread stack (`.cargo/config.toml`).
+- Test ports 20000-32767 assume the OS gives outgoing connections ports above 32767 (Linux default; the range test is Linux only). A program outside the tests that serves HTTP 200 on a chosen port in the moment before `surreal` binds it would pass the health check (ACSRCH-00017).
 - The skill calls the installed binary: after a release it stays old until `scripts/install.sh` runs again. Moving the repo breaks the skill link and the baked-in `.env` path.
 - `allowed-tools` pre-approves any `rg` command, `rg --pre <program>` included (user's choice, ACSRCH-00007).
 - The skill's prose rules (citations, error handling) have no automatic test; `tests/skill.rs` checks only its frontmatter and command flags.
